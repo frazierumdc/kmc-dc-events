@@ -4,6 +4,7 @@ export * from "./copy-website.ts";
 export * from "./deployment.ts";
 export * from "./fetch-feed.ts";
 export * from "./mail-inputs.ts";
+export * from "./published-site-reader.ts";
 export * from "./rich-text.ts";
 export * from "./schedule-changes.ts";
 export * from "./snapshot-v2.ts";
