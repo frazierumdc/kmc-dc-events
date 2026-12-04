@@ -26,19 +26,17 @@
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import {
-  FeaturedFile,
-  FeedEnvelope,
-  ManifestV2,
-  notifyChanges,
-  SiteSettings,
-  SnapshotV2,
-} from "@kmcdc/domain";
+import { FeaturedFile, FeedEnvelope, notifyChanges, SiteSettings, SnapshotV2 } from "@kmcdc/domain";
 import { copyWebsite, deliveryLine, failureSummary } from "./copy-website.ts";
 import { loadDotEnv, ROOT, syncSettings } from "./config.ts";
 import { FeedError, fetchFeed } from "./fetch-feed.ts";
 import { feedToken } from "./feed-token.ts";
 import { mailInputs, type ProblemFile } from "./mail-inputs.ts";
+import {
+  httpPublishedSiteReader,
+  noPublishedSiteReader,
+  PublishedSiteError,
+} from "./published-site-reader.ts";
 
 const { values } = parseArgs({
   options: {
@@ -57,6 +55,8 @@ const publishedFrom: string =
   usage(
     "Set PUBLISHED_URL (the site the schedule is published to) in the shell or in .env, or pass --published <url>.",
   );
+const publishedSite =
+  publishedFrom === "none" ? noPublishedSiteReader : httpPublishedSiteReader(publishedFrom);
 
 function usage(message: string): never {
   console.error(message);
@@ -79,26 +79,11 @@ const fail = async (problem: string) => {
   const file: ProblemFile = {
     problem,
     failedAt: now.toISOString(),
-    lastPublishedAt: published ? published.publishedAt : await lastPublishedAt(),
+    lastPublishedAt: published ? published.publishedAt : await publishedSite.publishedAt(),
   };
   await writeJson("problem.json", file);
   return finish(failureSummary(problem), 1);
 };
-
-/** When the site's schedule was published, from its manifest; null for none, undefined if unknown. */
-async function lastPublishedAt(): Promise<string | null | undefined> {
-  if (publishedFrom === "none") return null;
-  try {
-    const response = await fetch(`${publishedFrom.replace(/\/+$/, "")}/v2/feed/manifest.json`, {
-      signal: AbortSignal.timeout(10_000),
-    });
-    if (response.status === 404) return null;
-    if (!response.ok) return undefined;
-    return ManifestV2.parse(await response.json()).publishedAt;
-  } catch {
-    return undefined;
-  }
-}
 
 const site = SiteSettings.parse(
   JSON.parse(await readFile(path.join(ROOT, "data/site.json"), "utf8")),
@@ -119,22 +104,11 @@ try {
   throw error; // unreachable: fail() exits
 }
 
-if (publishedFrom !== "none") {
-  const url = `${publishedFrom.replace(/\/+$/, "")}/v2/feed/latest.json`;
-  let response: Response;
-  try {
-    response = await fetch(url, { signal: AbortSignal.timeout(30_000) });
-  } catch (error) {
-    await fail(`Could not read the published schedule at ${url}: ${(error as Error).message}`);
-    throw error;
-  }
-  if (response.ok) {
-    // A published schedule this code can't read is replaced, as if there were none.
-    const parsed = SnapshotV2.safeParse(await response.json().catch(() => null));
-    published = parsed.success ? parsed.data : null;
-  } else if (response.status !== 404) {
-    await fail(`Could not read the published schedule at ${url} (${String(response.status)}).`);
-  }
+try {
+  published = await publishedSite.latest();
+} catch (error) {
+  if (!(error instanceof PublishedSiteError)) throw error;
+  await fail(error.message);
 }
 
 // The featured events' pages (EV-44); a file that can't be read keeps the published ones.
