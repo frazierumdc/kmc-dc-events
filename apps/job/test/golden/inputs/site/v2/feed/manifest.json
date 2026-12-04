@@ -1,0 +1,11 @@
+{
+  "schema": 2,
+  "version": "20261007T120000Z-97f2f2a3",
+  "publishedAt": "2026-10-07T12:00:00Z",
+  "snapshots": {
+    "2": "/v2/feed/snapshots/20261007T120000Z-97f2f2a3.json"
+  },
+  "schedule": "2b4eb8cae2a221ca",
+  "minAppBuild": null,
+  "message": null
+}

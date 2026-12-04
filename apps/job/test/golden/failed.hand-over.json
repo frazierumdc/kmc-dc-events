@@ -1,0 +1,1 @@
+{"result":"failed","published":false,"trigger":"","files":{"problem.json":"{\"problem\":\"Malformed: the source says 99 events but sent 12.\",\"failedAt\":\"2026-10-08T12:00:00.000Z\",\"lastPublishedAt\":\"2026-10-07T12:00:00Z\"}\n"}}

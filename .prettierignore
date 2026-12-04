@@ -14,3 +14,7 @@ apps/functions/deploy/
 
 # Email template snapshots, written by the tests as the emails are.
 **/__snapshots__/
+
+# The golden hand-overs and their saved site, byte for byte as the old code wrote them (ADR 0019).
+apps/job/test/golden/*.hand-over.json
+apps/job/test/golden/inputs/site/
