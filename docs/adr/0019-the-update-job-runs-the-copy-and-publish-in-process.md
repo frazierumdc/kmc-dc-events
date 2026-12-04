@@ -33,7 +33,7 @@ The update job calls the copy and the publish as functions in its own process. T
    - The feed, the published site and the clock are passed in.
    - It writes nothing to disk and never calls `process.exit`.
    - It returns a typed `CopyOutcome`. Its `mail` field holds the same text today's mail files hold.
-2. **The published site** is read through a `PublishedSite` reader in `packages/sync`.
+2. **The published site** is read through a `PublishedSiteReader` in `packages/sync`. (`PublishedSite` is taken: in `@kmcdc/domain` it is the site settings each snapshot carries.)
    - It has two methods: `latest()` (the schedule on the site now) and `publishedAt()` (when it was published).
    - Its rules are today's copy rules, unchanged: 30 and 10 second timeouts, a 404 or the app's page means "none", and a site that doesn't answer fails the copy, closed.
    - It has three adapters: HTTP for the job, in-memory for tests, and none for `pnpm copy --published none`.
