@@ -28,6 +28,7 @@ Later numbers are decisions made during the refactor ([refactor-log.md](../refac
 | [0016](0016-functions-workspace-dependencies-declared-by-hook.md) | Workspace packages are imported by name; the functions app declares them through a pnpm hook | Superseded by 0018 |
 | [0017](0017-the-pipeline-runs-only-on-the-cloud.md) | The pipeline runs only on Google Cloud; the GitHub-workflow path is retired | Accepted |
 | [0018](0018-functions-deploy-folder-separate-from-the-workspace-package.md) | The functions are deployed from a generated folder, not from the workspace package | Accepted |
+| [0019](0019-the-update-job-runs-the-copy-and-publish-in-process.md) | The update job runs the copy and the publish in its own process, as functions | Accepted |
 
 ## Decision numbers in code and docs
 
