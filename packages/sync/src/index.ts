@@ -1,5 +1,7 @@
 // Feed client, Wix adapter, class ids, update job, change summary and snapshot.
 export * from "./class-id.ts";
+// The pure reader only: the commands read the process's own (syncSettings, loadDotEnv).
+export { readSyncSettings, type SyncSettings } from "./config.ts";
 export * from "./copy-website.ts";
 export * from "./deployment.ts";
 export * from "./fetch-feed.ts";

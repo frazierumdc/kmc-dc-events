@@ -98,7 +98,7 @@ The app never reads it, and `appEvents` is as it was.
 | Returns | Every event with a published date and status `UPCOMING`, `STARTED`, `ENDED` or `CANCELED`, in the same window, shape and order as `appEvents` |
 | Never returns | Drafts; guest, order, form, dashboard or online-meeting data |
 | Access | Always `"elevated"`: a visitor isn't shown ended or cancelled events |
-| Read by | The update job's copy, beside the feed (`readAllEvents` in `packages/sync/src/copy-cli.ts`); when it fails the copy goes on and the email waits |
+| Read by | The update job's copy, beside the feed (`liveFeed`'s `allEvents`, read by `runCopy` in `packages/sync/src/run-copy.ts`); when it fails the copy goes on and the email waits |
 
 ## Sample captures
 

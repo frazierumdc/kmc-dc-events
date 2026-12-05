@@ -95,11 +95,11 @@ They are published as the website lists them (D36); every copy that finds any se
 
 **Emails.** After every copy, the mail job sends what is due: Schedule changes, Duplicate events, and on their days the program dates and No class reminders; it remembers when it copied, for KMC DC Events, which its own timer sends at 4:30 AM on Mondays, Wednesdays and Fridays ([email.md](email.md#what-triggers-each-email)).
 
-**Publishing without a build (D63).** `packages/publish/publish-schedule.ts` puts a schedule on the site through Firebase Hosting's own API, with no build of the app: the new version keeps every file of the version now live except the schedule's own, `/v2/feed/` and the event pages under `/e/`, which it replaces (`packages/sync/src/hosting.ts`, `packages/publish/src/schedule-files.ts`).
+**Publishing without a build (D63).** `publishScheduleFiles` (`packages/publish/src/publish.ts`) puts a schedule on the site through Firebase Hosting's own API, with no build of the app: the new version keeps every file of the version now live except the schedule's own, `/v2/feed/` and the event pages under `/e/`, which it replaces (`packages/sync/src/hosting.ts`, `packages/publish/src/schedule-files.ts`).
 The app's files are named by their hash, so none is downloaded or sent again, and nothing is live until the last call, so a failure on the way leaves the site as it was.
 **Only what changed.** An event that is word for word the same as in the schedule now published, under the same site settings, keeps its three files on the site (its calendar file, page and share picture): they are named by the hash they already have, and nothing is drawn or sent for them.
 So a publish after one edit makes six files, the schedule's three and that event's three, where making all of them took most of a publish's time.
-With `--dry-run` it publishes nothing; without `--schedule` it rebuilds the schedule now on the site and checks every file against what the site serves.
+The update job calls it in its own process, as it calls the copy's `runCopy` ([ADR 0019](../adr/0019-the-update-job-runs-the-copy-and-publish-in-process.md)); `packages/publish/publish-schedule.ts` runs it by hand. With `--dry-run` that command publishes nothing; without `--schedule` it rebuilds the schedule now on the site and checks every file against what the site serves.
 Every schedule publish is made this way (slice 1.10); only a code deploy builds the app.
 
 **Code deploys** (a merge into `dev`, later `main`) don't read the source: they keep the schedule already published on that site and don't start the update job.
