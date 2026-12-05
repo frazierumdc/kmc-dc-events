@@ -6,6 +6,7 @@ export * from "./fetch-feed.ts";
 export * from "./mail-inputs.ts";
 export * from "./published-site-reader.ts";
 export * from "./rich-text.ts";
+export * from "./run-copy.ts";
 export * from "./schedule-changes.ts";
 export * from "./snapshot-v2.ts";
 export * from "./summarize-feed.ts";
