@@ -1,6 +1,6 @@
 // pnpm copy  reads the website's events and builds the schedule phones download
 //            (docs/architecture/data-pipeline.md). Publishes nothing itself: on a change it
-//            writes <out>/v2/feed/ for the workflow to deploy.
+//            writes <out>/v2/feed/ for the publish (run-copy.ts does the copy; this writes it).
 //
 // Options:
 //   --from-file <file>  a saved feed (pnpm feed:capture) instead of the live one
@@ -13,30 +13,24 @@
 //                       published schedule's featured events are kept
 //
 // Writes <out>/summary.md every run, and <out>/mail/ the emails' inputs (mail-inputs.ts):
-// problem.json on a failure; after a copy that passed its checks, website.json (all the
-// website's events now, whatever their status: what the send-email job compares for the
-// Schedule changes email, D62; none when that read failed), and duplicates.json when there
-// are any.
+// problem.json on a failure, an error in the copy's own code included; after a copy that
+// passed its checks, website.json (all the website's events now, whatever their status: what
+// the send-email job compares for the Schedule changes email, D62; none when that read
+// failed), and duplicates.json when there are any.
 // On a change, <out>/notify.json: the notifications for cancelled and moved events, against
-// the published schedule (D65), sent by the update job after its publish. Exit codes: 0 the same as published, 10 changed,
-// 1 a check failed (nothing to publish), 2 usage. The token comes from WIX_FEED_TOKEN or the
-// dev project's Secret Manager (feed-token.ts, D61); WIX_FEED_URL overrides the feed's address
-// and WIX_ALL_EVENTS_URL the record's (by default allEvents beside the feed).
+// the published schedule (D65), sent by the update job after its publish. Exit codes: 0 the
+// same as published, 10 changed, 1 failed (nothing to publish), 2 usage. The token comes from
+// WIX_FEED_TOKEN or the dev project's Secret Manager (feed-token.ts, D61); WIX_FEED_URL
+// overrides the feed's address and WIX_ALL_EVENTS_URL the record's (by default allEvents
+// beside the feed).
 
 import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { FeaturedFile, FeedEnvelope, notifyChanges, SiteSettings, SnapshotV2 } from "@kmcdc/domain";
-import { copyWebsite, deliveryLine, failureSummary } from "./copy-website.ts";
 import { loadDotEnv, ROOT, syncSettings } from "./config.ts";
-import { FeedError, fetchFeed } from "./fetch-feed.ts";
 import { feedToken } from "./feed-token.ts";
-import { mailInputs, type ProblemFile } from "./mail-inputs.ts";
-import {
-  httpPublishedSiteReader,
-  noPublishedSiteReader,
-  PublishedSiteError,
-} from "./published-site-reader.ts";
+import { httpPublishedSiteReader, noPublishedSiteReader } from "./published-site-reader.ts";
+import { liveFeed, runCopy, savedFeed } from "./run-copy.ts";
 
 const { values } = parseArgs({
   options: {
@@ -55,8 +49,6 @@ const publishedFrom: string =
   usage(
     "Set PUBLISHED_URL (the site the schedule is published to) in the shell or in .env, or pass --published <url>.",
   );
-const publishedSite =
-  publishedFrom === "none" ? noPublishedSiteReader : httpPublishedSiteReader(publishedFrom);
 
 function usage(message: string): never {
   console.error(message);
@@ -64,107 +56,38 @@ function usage(message: string): never {
 }
 
 const mailDir = path.join(outDir, "mail");
-const now = new Date();
 await rm(outDir, { recursive: true, force: true });
 await mkdir(mailDir, { recursive: true });
 
-const writeJson = (file: string, value: unknown) =>
-  writeFile(path.join(mailDir, file), `${JSON.stringify(value)}\n`);
-const finish = async (summary: string, code: number) => {
-  await writeFile(path.join(outDir, "summary.md"), summary);
-  console.log(summary);
-  process.exit(code);
-};
-const fail = async (problem: string) => {
-  const file: ProblemFile = {
-    problem,
-    failedAt: now.toISOString(),
-    lastPublishedAt: published ? published.publishedAt : await publishedSite.publishedAt(),
-  };
-  await writeJson("problem.json", file);
-  return finish(failureSummary(problem), 1);
-};
-
-const site = SiteSettings.parse(
-  JSON.parse(await readFile(path.join(ROOT, "data/site.json"), "utf8")),
-);
-
-let published: SnapshotV2 | null = null;
-let feed: FeedEnvelope;
 const fromFile = values["from-file"];
-// Read beside the feed, so the copy takes no longer; a saved feed stands in for it.
-const allEvents = fromFile ? null : readAllEvents();
-try {
-  feed = fromFile
-    ? FeedEnvelope.parse(JSON.parse(await readFile(path.resolve(cwd, fromFile), "utf8")))
-    : await fetchFeed({ token: feedToken(), url: syncSettings().feedUrl });
-} catch (error) {
-  if (!(error instanceof FeedError) && !(error instanceof Error && fromFile)) throw error;
-  await fail(`Unreadable: ${error.message}`);
-  throw error; // unreachable: fail() exits
-}
+const outcome = await runCopy({
+  feed: fromFile
+    ? savedFeed(path.resolve(cwd, fromFile))
+    : liveFeed({
+        // Exits 2 when there is none.
+        token: feedToken(),
+        url: syncSettings().feedUrl,
+        allEventsUrl: syncSettings().allEventsUrl,
+      }),
+  published:
+    publishedFrom === "none" ? noPublishedSiteReader : httpPublishedSiteReader(publishedFrom),
+  // A file that can't be read keeps the published featured events, as one of the wrong shape.
+  featured: values.featured
+    ? await readFile(path.resolve(cwd, values.featured), "utf8").catch(() => "null")
+    : null,
+  now: new Date(),
+});
 
-try {
-  published = await publishedSite.latest();
-} catch (error) {
-  if (!(error instanceof PublishedSiteError)) throw error;
-  await fail(error.message);
+for (const [name, text] of Object.entries(outcome.mail))
+  await writeFile(path.join(mailDir, name), text);
+if (outcome.feedFiles) {
+  const feedDir = path.join(outDir, "v2/feed");
+  await mkdir(path.join(feedDir, "snapshots"), { recursive: true });
+  for (const [name, text] of Object.entries(outcome.feedFiles))
+    await writeFile(path.join(feedDir, name), text);
 }
-
-// The featured events' pages (EV-44); a file that can't be read keeps the published ones.
-let featured: string[] | null = null;
-if (values.featured) {
-  const parsed = FeaturedFile.safeParse(
-    JSON.parse(await readFile(path.resolve(cwd, values.featured), "utf8").catch(() => "null")),
-  );
-  if (parsed.success) featured = parsed.data.featured;
-  else
-    console.error(
-      'featured.json isn\'t { "featured": [links] }; the published featured events are kept.',
-    );
-}
-
-const result = copyWebsite({ feed, site, published, now, checkFreshness: !fromFile, featured });
-if (result.status === "failed") await fail(result.problem);
-else {
-  const record = fromFile ? feed : await allEvents;
-  const mail = mailInputs(result.files.snapshot, now.toISOString());
-  if (record) await writeJson("website.json", record);
-  if (mail.duplicates) await writeJson("duplicates.json", mail.duplicates);
-  if (result.status === "changed") {
-    const { snapshot, manifest, json } = result.files;
-    const feedDir = path.join(outDir, "v2/feed");
-    await mkdir(path.join(feedDir, "snapshots"), { recursive: true });
-    await writeFile(path.join(feedDir, "snapshots", `${snapshot.version}.json`), json);
-    await writeFile(path.join(feedDir, "latest.json"), json);
-    await writeFile(path.join(feedDir, "manifest.json"), `${JSON.stringify(manifest, null, 2)}\n`);
-    // Sent only after the publish, so a tapped notification finds the new schedule (NT-16).
-    const notices = notifyChanges(published, snapshot, now);
-    await writeFile(path.join(outDir, "notify.json"), `${JSON.stringify(notices)}\n`);
-  }
-  const delivery = result.status === "changed" && !fromFile ? deliveryLine(feed, now) : null;
-  await finish(
-    delivery ? `${result.summary}\n${delivery}\n` : result.summary,
-    result.status === "changed" ? 10 : 0,
-  );
-}
-
-/**
- * All the website's events now, for the Schedule changes email (AN-1). It has no part in the
- * schedule: when it can't be read the copy goes on, and that email waits for the next copy.
- */
-async function readAllEvents(): Promise<FeedEnvelope | null> {
-  try {
-    return await fetchFeed({
-      token: feedToken(),
-      // Beside the feed, wherever that is.
-      url: syncSettings().allEventsUrl,
-      maxRetries: 1,
-    });
-  } catch (error) {
-    console.error(
-      `Couldn't read all the website's events: no Schedule changes this time. ${(error as Error).message}`,
-    );
-    return null;
-  }
-}
+if (outcome.notices)
+  await writeFile(path.join(outDir, "notify.json"), `${JSON.stringify(outcome.notices)}\n`);
+await writeFile(path.join(outDir, "summary.md"), outcome.summary);
+console.log(outcome.summary);
+process.exit(outcome.status === "changed" ? 10 : outcome.status === "same" ? 0 : 1);
