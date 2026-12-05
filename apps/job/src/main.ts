@@ -10,7 +10,8 @@
 // PROJECT, REGION, STATE_BUCKET; update-schedule: LIVE_URL (the live record, where the stage
 // has one), HOSTING_SITE, PUBLIC_BASE_URL (the site's
 // address in its pages), PUBLISHED_URL (the site the copy compares with), WIX_FEED_TOKEN,
-// SEND_EMAIL_JOB, and TRIGGER=wix when the server's check started it (after a publish it also
+// SEND_EMAIL_JOB (all but LIVE_URL checked before the lock, config.ts), and TRIGGER=wix when
+// the server's check started it (after a publish it also
 // sends the copy's notifications, as feed-reader@, D65); send-email: the
 // mailer's own (packages/mailer/src/cli.ts). Each step is one of the repository's programs,
 // started as its own process. Exit 1 when the run failed.
@@ -28,7 +29,7 @@ import {
   writeLiveVersion,
 } from "@kmcdc/cloud";
 import { FEATURED_FILE, SEND_EMAIL, UPDATE_SCHEDULE, type Notice } from "@kmcdc/domain";
-import { jobConfig } from "./config.ts";
+import { jobConfig, readUpdateScheduleSettings } from "./config.ts";
 import { readMailFiles, writeMailFiles } from "./hand-over.ts";
 import { sendNotices } from "./notify.ts";
 import { sendEmail } from "./send-email.ts";
@@ -71,11 +72,14 @@ const timed = async <T>(what: string, work: () => Promise<T>): Promise<T> => {
 
 async function main(): Promise<number> {
   const job = need("JOB");
+  // Before anything else, and so before the lock: a missing setting stops every run, naming
+  // each one (ADR 0019).
+  const settings = job === "update-schedule" ? readUpdateScheduleSettings(env) : null;
   const bucket = cloudBucket({ bucket: need("STATE_BUCKET"), token });
   await rm(WORK, { recursive: true, force: true });
   await mkdir(WORK, { recursive: true });
 
-  if (job === "update-schedule") {
+  if (settings) {
     const copyDir = path.join(WORK, "copy");
     const { trigger } = config;
     const outcome = await updateSchedule(
@@ -101,9 +105,9 @@ async function main(): Promise<number> {
           timed("publish", async () => {
             const code = await run("packages/publish/publish-schedule.ts", [
               "--site",
-              need("HOSTING_SITE"),
+              settings.hostingSite,
               "--origin",
-              need("PUBLIC_BASE_URL"),
+              settings.publicBaseUrl,
               "--schedule",
               path.join(copyDir, "v2/feed"),
             ]);
@@ -129,7 +133,7 @@ async function main(): Promise<number> {
             const notices = JSON.parse(await readFile(file, "utf8").catch(() => "[]")) as Notice[];
             await sendNotices(
               notices,
-              (body) => sendMessage({ project: need("PROJECT"), body, token }),
+              (body) => sendMessage({ project: settings.project, body, token }),
               log,
             );
           }),
@@ -138,9 +142,9 @@ async function main(): Promise<number> {
         },
         startEmail: () =>
           runJob({
-            project: need("PROJECT"),
-            region: need("REGION"),
-            job: need("SEND_EMAIL_JOB"),
+            project: settings.project,
+            region: settings.region,
+            job: settings.sendEmailJob,
             env: { RUN: runName },
             token,
           }),
