@@ -13,11 +13,12 @@
 // SEND_EMAIL_JOB (all but LIVE_URL checked before the lock, config.ts), and TRIGGER=wix when
 // the server's check started it (after a publish it also
 // sends the copy's notifications, as feed-reader@, D65); send-email: the
-// mailer's own (packages/mailer/src/cli.ts). Each step is one of the repository's programs,
-// started as its own process. Exit 1 when the run failed.
+// mailer's own (packages/mailer/src/cli.ts). update-schedule calls the copy and the publish
+// as functions in this process (ADR 0019; update-steps.ts wires them); send-email starts the
+// mailer as its own process. Exit 1 when the run failed.
 
 import { spawn } from "node:child_process";
-import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import {
   accessToken,
@@ -25,15 +26,16 @@ import {
   LIVE_SCOPES,
   runJob,
   sendMessage,
-  takeLock,
   writeLiveVersion,
 } from "@kmcdc/cloud";
-import { FEATURED_FILE, SEND_EMAIL, UPDATE_SCHEDULE, type Notice } from "@kmcdc/domain";
+import { SEND_EMAIL, UPDATE_SCHEDULE } from "@kmcdc/domain";
+import { siteFilesOverHttp } from "@kmcdc/publish/publish";
+import { firebaseHosting, httpPublishedSiteReader, liveFeed, readSyncSettings } from "@kmcdc/sync";
 import { jobConfig, readUpdateScheduleSettings } from "./config.ts";
-import { readMailFiles, writeMailFiles } from "./hand-over.ts";
-import { sendNotices } from "./notify.ts";
+import { writeMailFiles } from "./hand-over.ts";
 import { sendEmail } from "./send-email.ts";
-import { updateSchedule, type CopyResult } from "./update-schedule.ts";
+import { updateSchedule } from "./update-schedule.ts";
+import { updateScheduleSteps } from "./update-steps.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "../../..");
 const config = jobConfig();
@@ -80,66 +82,38 @@ async function main(): Promise<number> {
   await mkdir(WORK, { recursive: true });
 
   if (settings) {
-    const copyDir = path.join(WORK, "copy");
-    const { trigger } = config;
+    const { trigger, liveUrl } = config;
+    // The feed's and the record's addresses, as `pnpm copy` reads them (packages/sync).
+    const sync = readSyncSettings(env, process.cwd());
+    const origin = settings.publicBaseUrl.replace(/\/+$/, "");
     const outcome = await updateSchedule(
-      {
-        lock: () => takeLock({ bucket, name: UPDATE_SCHEDULE.lock, holder: runName, log }),
-        copy: () =>
-          timed("copy", async () => {
-            // The featured events (EV-44): featured.json in the bucket, when it is there.
-            const featured = await bucket.read(FEATURED_FILE);
-            const featuredPath = path.join(WORK, "featured.json");
-            if (featured) await writeFile(featuredPath, featured.text);
-            const code = await run("packages/sync/src/copy-cli.ts", [
-              "--out",
-              copyDir,
-              ...(featured ? ["--featured", featuredPath] : []),
-            ]);
-            if (code !== 0 && code !== 10 && code !== 1)
-              throw new Error(`The copy stopped with exit code ${String(code)}.`);
-            const result: CopyResult = code === 10 ? "changed" : code === 0 ? "same" : "failed";
-            return { result, files: await readMailFiles(path.join(copyDir, "mail")) };
-          }),
-        publish: () =>
-          timed("publish", async () => {
-            const code = await run("packages/publish/publish-schedule.ts", [
-              "--site",
-              settings.hostingSite,
-              "--origin",
-              settings.publicBaseUrl,
-              "--schedule",
-              path.join(copyDir, "v2/feed"),
-            ]);
-            if (code !== 0) throw new Error(`exit code ${String(code)}`);
-          }),
-        tellOpenApps: () =>
-          timed("live record", async () => {
-            // A stage with no live record has no LIVE_URL, and nothing to tell.
-            if (!config.liveUrl) return;
-            const manifest = JSON.parse(
-              await readFile(path.join(copyDir, "v2/feed/manifest.json"), "utf8"),
-            ) as { version: string };
-            await writeLiveVersion({
-              url: config.liveUrl,
-              version: manifest.version,
-              token: () => accessToken(env, fetch, LIVE_SCOPES),
-            });
-          }),
-        notify: () =>
-          timed("notifications", async () => {
-            // The copy writes notify.json only on a change (packages/sync/src/copy-cli.ts).
-            const file = path.join(copyDir, "notify.json");
-            const notices = JSON.parse(await readFile(file, "utf8").catch(() => "[]")) as Notice[];
-            await sendNotices(
-              notices,
-              (body) => sendMessage({ project: settings.project, body, token }),
-              log,
-            );
-          }),
-        handOver: async (handOver) => {
-          await bucket.write(UPDATE_SCHEDULE.handOver(runName), JSON.stringify(handOver), "0");
-        },
+      updateScheduleSteps({
+        runName,
+        bucket,
+        feed: liveFeed({
+          token: settings.feedToken,
+          url: sync.feedUrl,
+          allEventsUrl: sync.allEventsUrl,
+        }),
+        published: httpPublishedSiteReader(settings.publishedUrl),
+        hosting: firebaseHosting({
+          site: settings.hostingSite,
+          token,
+          quotaProject: env.GOOGLE_CLOUD_QUOTA_PROJECT,
+        }),
+        site: siteFilesOverHttp(origin),
+        origin,
+        ...(liveUrl
+          ? {
+              writeLiveVersion: (version: string) =>
+                writeLiveVersion({
+                  url: liveUrl,
+                  version,
+                  token: () => accessToken(env, fetch, LIVE_SCOPES),
+                }),
+            }
+          : {}),
+        sendMessage: (body) => sendMessage({ project: settings.project, body, token }),
         startEmail: () =>
           runJob({
             project: settings.project,
@@ -148,8 +122,9 @@ async function main(): Promise<number> {
             env: { RUN: runName },
             token,
           }),
+        now: () => new Date(),
         log,
-      },
+      }),
       trigger,
     );
     log(

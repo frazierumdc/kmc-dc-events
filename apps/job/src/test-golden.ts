@@ -1,20 +1,31 @@
 // The golden hand-overs (issue #7, ADR 0019): what the update-schedule job hands to send-email
-// for a saved feed, made by the job's own `updateSchedule` with the copy step main.ts runs
-// (packages/sync/src/copy-cli.ts as its own process), at a fixed time, against a saved
-// published site. When the copy runs in-process (#12), the new code must hand over the same.
+// for a saved feed, at a fixed time, against a saved published site. They were made (#7) when
+// each step was its own process; the job now calls the copy and the publish in-process (#12)
+// and must hand over the same. `updateRun` is a whole run of the update path, main.ts's
+// wiring (update-steps.ts) included, with the cloud in memory: a memory bucket, a saved feed,
+// the saved site, and a fake Hosting.
 //
 //   node apps/job/src/test-golden.ts site   remakes the saved published site (rarely)
-//   node apps/job/src/test-golden.ts write  remakes the golden hand-overs
+//
+// The golden hand-overs aren't remade: see apps/job/test/golden/README.md.
 //
 // The fixtures and how they were made: apps/job/test/golden/README.md.
 
 import { execFile } from "node:child_process";
-import { mkdtemp, readFile, rm, writeFile, cp, mkdir } from "node:fs/promises";
-import { createServer } from "node:http";
+import { mkdtemp, readFile, rm, cp, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { readMailFiles, type HandOver } from "./hand-over.ts";
-import { updateSchedule, type CopyResult } from "./update-schedule.ts";
+import { memoryBucket, type Stored } from "@kmcdc/cloud";
+import { FEATURED_FILE, SnapshotV2, UPDATE_SCHEDULE, type FcmSend } from "@kmcdc/domain";
+import {
+  memoryPublishedSiteReader,
+  noPublishedSiteReader,
+  savedFeed,
+  type FeedSource,
+  type Hosting,
+} from "@kmcdc/sync";
+import { updateSchedule, type CopyResult, type UpdateScheduleOutcome } from "./update-schedule.ts";
+import { updateScheduleSteps } from "./update-steps.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "../../..");
 export const GOLDEN = path.join(ROOT, "apps/job/test/golden");
@@ -56,88 +67,143 @@ function copyCli(args: string[], now: string): Promise<number> {
   });
 }
 
-/** Serves the saved published site for `work`; the site's address. */
-async function withSite<T>(work: (url: string) => Promise<T>): Promise<T> {
-  const root = path.join(GOLDEN, "inputs/site");
-  const server = createServer((req, res) => {
-    const file = path.join(root, new URL(req.url ?? "/", "http://x").pathname);
-    readFile(file)
-      .then((body) => res.end(body))
-      .catch(() => res.writeHead(404).end());
+/** The saved published site's schedule. */
+export async function savedSite(): Promise<SnapshotV2> {
+  const file = path.join(GOLDEN, "inputs/site/v2/feed/latest.json");
+  return SnapshotV2.parse(JSON.parse(await readFile(file, "utf8")));
+}
+
+/** A Hosting with a live version of `liveFiles`; records what a publish sends and releases. */
+export function fakeHosting(
+  liveFiles: Map<string, string> = new Map(),
+  fail?: keyof Hosting,
+): Hosting & { populated: Map<string, string>; released: string[] } {
+  const step = <T>(name: keyof Hosting, value: T) =>
+    fail === name
+      ? Promise.reject(new Error(`Hosting ${name} answered 503`))
+      : Promise.resolve(value);
+  const record = {
+    populated: new Map<string, string>(),
+    released: [] as string[],
+  };
+  return Object.assign(record, {
+    live: () => step("live", { version: "sites/s/versions/live", config: {} }),
+    files: () => step("files", liveFiles),
+    createVersion: () => step("createVersion", "sites/s/versions/new"),
+    populate: (_version: string, files: ReadonlyMap<string, string>) => {
+      record.populated = new Map(files);
+      return step("populate", { uploadUrl: "https://upload", required: [...files.values()] });
+    },
+    upload: () => step("upload", undefined),
+    finalize: () => step("finalize", undefined),
+    release: (_version: string, message: string) => {
+      record.released.push(message);
+      return step("release", undefined);
+    },
   });
-  await new Promise<void>((r) => server.listen(0, "127.0.0.1", r));
-  const address = server.address();
-  if (address === null || typeof address === "string") throw new Error("no port");
-  try {
-    return await work(`http://127.0.0.1:${String(address.port)}`);
-  } finally {
-    server.close();
-  }
 }
 
-/**
- * The hand-over today's update-schedule path writes for `scenario`, as the bucket gets it
- * (main.ts: `JSON.stringify(handOver)`). The copy step is main.ts's; the publish succeeds, and
- * the other steps do nothing.
- */
-export async function todaysHandOver(scenario: Scenario): Promise<string> {
-  const work = await mkdtemp(path.join(tmpdir(), "golden-"));
-  try {
-    const copy = async (site: string) => {
-      const copyDir = path.join(work, "copy");
-      const code = await copyCli(
-        [
-          "--from-file",
-          path.join(GOLDEN, "inputs", scenario.feed),
-          "--published",
-          site,
-          "--out",
-          copyDir,
-        ],
-        NOW,
-      );
-      // main.ts's copy step, from here on.
-      if (code !== 0 && code !== 10 && code !== 1)
-        throw new Error(`The copy stopped with exit code ${String(code)}.`);
-      const result: CopyResult = code === 10 ? "changed" : code === 0 ? "same" : "failed";
-      return { result, files: await readMailFiles(path.join(copyDir, "mail")) };
-    };
-    const run = async (site: string) => {
-      let written = "";
-      await updateSchedule(
-        {
-          lock: () => Promise.resolve(() => Promise.resolve()),
-          copy: () => copy(site),
-          publish: () => Promise.resolve(),
-          tellOpenApps: () => Promise.resolve(),
-          notify: () => Promise.resolve(),
-          handOver: (handOver: HandOver) => {
-            written = JSON.stringify(handOver);
-            return Promise.resolve();
-          },
-          startEmail: () => Promise.resolve("send-email"),
-          log: () => undefined,
-        },
-        "",
-      );
-      return written;
-    };
-    return scenario.site === "none" ? await run("none") : await withSite(run);
-  } finally {
-    await rm(work, { recursive: true, force: true });
-  }
+export interface RunInput {
+  /** The website's events. */
+  feed: FeedSource;
+  /** The schedule on the site, or none. */
+  published: SnapshotV2 | null;
+  /** What the server's check says, "wix", or "" for the timer. */
+  trigger?: string;
+  /** featured.json in the bucket. */
+  featured?: string;
+  /** A Hosting step that fails. */
+  hostingFails?: keyof Hosting;
+  /** The stage has a live record. */
+  live?: boolean;
 }
 
-/**
- * The hand-over with its `files` in name order. Today their order is the order the work
- * folder lists them in, which depends on the file system; send-email reads them by name.
- */
-export function inNameOrder(handOver: string): string {
-  const parsed = JSON.parse(handOver) as HandOver;
-  const files = Object.fromEntries(
-    Object.entries(parsed.files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+export interface Run {
+  outcome: UpdateScheduleOutcome;
+  /** The hand-over as the bucket holds it; null when none was written. */
+  handOver: string | null;
+  bucket: Record<string, Stored>;
+  hosting: ReturnType<typeof fakeHosting>;
+  /** Versions written to the live record. */
+  told: string[];
+  /** Notifications sent. */
+  sent: FcmSend[];
+  started: number;
+  log: string[];
+}
+
+const INDEX = '<html><head><title>x</title><meta name="description" content="x" /></head></html>';
+const noPictures = { thumbnail: () => Promise.resolve(null), story: () => Promise.resolve(null) };
+
+/** One whole update-schedule run at NOW, main.ts's wiring included, with the cloud in memory. */
+export async function updateRun(input: RunInput): Promise<Run> {
+  const bucket = memoryBucket(
+    input.featured === undefined
+      ? {}
+      : { [FEATURED_FILE]: { text: input.featured, generation: "1", updated: NOW } },
   );
-  return JSON.stringify({ ...parsed, files });
+  const hosting = fakeHosting(new Map(), input.hostingFails);
+  const siteFiles = new Map<string, string>([["/index.html", INDEX]]);
+  if (input.published)
+    siteFiles.set("/v2/feed/latest.json", `${JSON.stringify(input.published)}\n`);
+  const run: Omit<Run, "outcome" | "handOver"> = {
+    bucket: bucket.files,
+    hosting,
+    told: [],
+    sent: [],
+    started: 0,
+    log: [],
+  };
+  const outcome = await updateSchedule(
+    updateScheduleSteps({
+      runName: "update-schedule-golden",
+      bucket,
+      feed: input.feed,
+      published: input.published
+        ? memoryPublishedSiteReader(input.published)
+        : noPublishedSiteReader,
+      hosting,
+      site: (sitePath) => {
+        const text = siteFiles.get(sitePath);
+        return text === undefined
+          ? Promise.reject(new Error(`Could not read ${sitePath} (404)`))
+          : Promise.resolve(new TextEncoder().encode(text));
+      },
+      origin: "https://example.org",
+      pictures: noPictures,
+      ...(input.live
+        ? {
+            writeLiveVersion: (version: string) => {
+              run.told.push(version);
+              return Promise.resolve();
+            },
+          }
+        : {}),
+      sendMessage: (body) => {
+        run.sent.push(body);
+        return Promise.resolve(`projects/p/messages/${String(run.sent.length)}`);
+      },
+      startEmail: () => {
+        run.started++;
+        return Promise.resolve("send-email-golden");
+      },
+      now: () => new Date(NOW),
+      log: (line) => run.log.push(line),
+    }),
+    input.trigger ?? "",
+  );
+  const handOver = bucket.files[UPDATE_SCHEDULE.handOver("update-schedule-golden")]?.text ?? null;
+  return { ...run, outcome, handOver };
+}
+
+/** The hand-over the update path writes for `scenario`, as the bucket gets it. */
+export async function scenarioHandOver(scenario: Scenario): Promise<string> {
+  const { handOver } = await updateRun({
+    feed: savedFeed(path.join(GOLDEN, "inputs", scenario.feed)),
+    published: scenario.site === "saved" ? await savedSite() : null,
+  });
+  if (handOver === null) throw new Error(`${scenario.name}: no hand-over was written.`);
+  return handOver;
 }
 
 export const goldenFile = (scenario: Scenario) =>
@@ -171,21 +237,8 @@ async function makeSite(): Promise<void> {
 if (import.meta.filename === process.argv[1]) {
   const what = process.argv[2];
   if (what === "site") await makeSite();
-  else if (what === "write")
-    for (const scenario of SCENARIOS) {
-      const handOver = inNameOrder(await todaysHandOver(scenario));
-      const { result } = JSON.parse(handOver) as HandOver;
-      if (result !== scenario.expect)
-        throw new Error(
-          `${scenario.name}: the copy's result is ${result}, not ${scenario.expect}.`,
-        );
-      await writeFile(goldenFile(scenario), `${handOver}\n`);
-      console.log(
-        `${scenario.name}: ${result}, files ${Object.keys((JSON.parse(handOver) as HandOver).files).join(", ")}`,
-      );
-    }
   else {
-    console.error("Usage: node apps/job/src/test-golden.ts site|write");
+    console.error("Usage: node apps/job/src/test-golden.ts site");
     process.exit(2);
   }
 }

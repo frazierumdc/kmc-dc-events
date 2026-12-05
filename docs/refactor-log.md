@@ -535,6 +535,36 @@ The owner's decision D61 of 18 November 2026, the same move as the mail settings
 4. On a developer's machine: put `PUBLISHED_URL=<the dev site's address>` in a gitignored `.env` at the repository root, or pass `--published`.
 5. A new stage, in order: `scripts/setup-state-bucket.sh`, `scripts/setup-mail-secrets.sh <project>`, `scripts/setup-feed-secret.sh <project>`, `scripts/setup-functions-deploy.sh`, `pnpm mail:authorize <project> --from <address> --new-client`, then `PUBLIC_BASE_URL=<site address> MAIL_FROM='<name> <address>' scripts/setup-update-job.sh <project> <branch>`.
 
+## The update job runs the copy and the publish in-process
+
+[ADR 0019](adr/0019-the-update-job-runs-the-copy-and-publish-in-process.md), issues #6 to #12: `update-schedule` calls `runCopy` (`packages/sync/src/run-copy.ts`) and `publishScheduleFiles` (`packages/publish/src/publish.ts`) as functions, wired in `apps/job/src/update-steps.ts`, instead of starting `copy-cli.ts` and `publish-schedule.ts` as their own processes and reading their files back. `pnpm copy` and `publish-schedule.ts` stay, as thin wrappers over the same functions. Measured against `main` at `ac1bb87`.
+
+| | Before | After |
+|---|---|---|
+| Processes an update run starts besides its own | 2 (the copy, then the publish) | 0 |
+| How a step's result reaches the next | Exit codes (0, 10, 1) and files in `/tmp/job/copy` (`mail/`, `v2/feed/`, `notify.json`) | Values: a `CopyOutcome`, the schedule's version, the notifications |
+| An error in the copy's own code | Exit 1 with no files written: a failed run whose hand-over had no `problem.json` | A failed copy with `problem.json`: "The copy stopped because of an error in its code: <message>. Nothing was published; the app keeps the last good schedule." The stack goes to the run's log |
+| The update path, tested whole | No: each step faked in `jobs.test.ts`, the copy only through its command | Yes: `update-run.test.ts` runs `main.ts`'s wiring with a memory bucket, a saved feed, the saved site and a fake Hosting (changed, same, a failed copy, a crash, a failed publish, `featured.json`) |
+| What `jobs.test.ts` checks of each step | That it ran, and in which order | Also what it was given: the files published, the version told, the notices sent |
+| The hand-over's `files` order | The order the work folder listed them in (the file system's) | Name order |
+| Time to start one of those processes and load its code (Mac, average of 5) | 0.15 s for the copy, 0.17 s for the publish | None |
+| Unit and component tests | 968 | 974 |
+
+### How "behaviour unchanged" was checked
+
+- **The hand-over, byte for byte.** `golden-hand-over.test.ts` runs the in-process update path for the three golden feeds (changed, same, failed) and compares the hand-over as written to the bucket with the files #7 made from the spawn-based code. All three are identical, with no sorting: the job now writes the files in name order, the order they were saved in. The golden files can no longer be remade, as the code that made them is gone (`apps/job/test/golden/README.md`).
+- **`pnpm copy`, old against new** (#9): the command from `main` and from the branch, at a fixed clock, in nine cases (changed, same, malformed, first schedule, unreadable feed, site down, nothing published, with and without `featured.json`). The files written, stdout, stderr and the exit code were identical in each.
+- **`publish-schedule.ts`, old against new** (#10): both run against a stand-in for Hosting and the site in every mode (`--schedule`, none, `--dry-run`, both). The requests, their bodies and the output were identical.
+- **The image.** No Docker on this machine: the Dockerfile's copies and its filtered install (`--filter "@kmcdc/job..."`) were reproduced in a folder, and the Deploy jobs workflow's start check run there. `publish-schedule.ts` and the mailer exit 2 with their usage, and `main.ts` exits 1 ("The job has no JOB setting"), having loaded the publish code (fonts and drawing library). With `JOB=update-schedule` and no settings it names all seven, exit 1.
+
+Two changes on purpose, besides the crash above: a `featured.json` that isn't JSON is now treated like one of the wrong shape (a warning, and the published featured events are kept) rather than stopping the copy with no email; and a missing setting stops `update-schedule` before the lock, naming every one (#11).
+
+### What a deployer must check by hand
+
+1. Deploy the jobs to dev (the Deploy jobs workflow), then run `update-schedule` by hand once: Cloud Run → Jobs → `update-schedule` → Execute.
+2. In its log: the copy's summary, then `[copy: … s]`, and on a change `Schedule …: … files made`, `Published … as …`, `[publish: … s]`, `[live record: … s]`, `[notifications: … s]`, then `Started send-email-…`.
+3. On a change, the dev site serves the new `/v2/feed/manifest.json`; then the emails `send-email` sends are the ones a run sent before.
+
 ## Not in this round
 
 Refactors 7 to 12 were done after this round, each in its own section above. Nothing of the review's list is left; 12 was not on it.

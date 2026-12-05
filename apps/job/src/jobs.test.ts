@@ -1,15 +1,18 @@
 import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import type { FeedEnvelope } from "@kmcdc/domain";
+import type { FeedEnvelope, Notice } from "@kmcdc/domain";
 import { expect, test } from "vitest";
 import fixtures from "@kmcdc/sync/fixtures/wix-events.json" with { type: "json" };
-import { HandOver, readMailFiles, writeMailFiles } from "./hand-over.ts";
+import { HandOver, writeMailFiles } from "./hand-over.ts";
 import { scheduleChanges, sendEmail, type SendEmailSteps } from "./send-email.ts";
 import { updateSchedule, type CopyResult, type UpdateScheduleSteps } from "./update-schedule.ts";
 
 // The two jobs' rules (D63), with every step faked: what runs, in which order, for each
 // result of the copy and each way of starting it.
+
+const FEED_FILES = { "manifest.json": "{}", "latest.json": "{}" };
+const NOTICES = [{ kind: "moved", title: "Tuesday Rest and Reflect" }] as unknown as Notice[];
 
 function steps(
   result: CopyResult,
@@ -17,6 +20,8 @@ function steps(
 ) {
   const calls: string[] = [];
   let handedOver: HandOver | null = null;
+  const given: { published?: Record<string, string>; told?: string; notices?: readonly Notice[] } =
+    {};
   const fake: UpdateScheduleSteps = {
     lock: () => {
       calls.push("lock");
@@ -27,20 +32,31 @@ function steps(
     },
     copy: () => {
       calls.push("copy");
-      return Promise.resolve({ result, files: { "website.json": "{}" } });
+      const changed = result === "changed";
+      return Promise.resolve({
+        status: result,
+        summary: "## Update schedule",
+        // Out of name order, as the copy makes them.
+        mail: { "website.json": "{}", "duplicates.json": "[]" },
+        feedFiles: changed ? FEED_FILES : null,
+        notices: changed ? NOTICES : null,
+      });
     },
-    publish: () => {
+    publish: (files) => {
       calls.push("publish");
+      given.published = files;
       return options.publishFails
         ? Promise.reject(new Error("Hosting said no"))
-        : Promise.resolve();
+        : Promise.resolve("20261008T120000Z-f9b33cd7");
     },
-    tellOpenApps: () => {
+    tellOpenApps: (version) => {
       calls.push("tell open apps");
+      given.told = version;
       return options.tellFails ? Promise.reject(new Error("no record")) : Promise.resolve();
     },
-    notify: () => {
+    notify: (notices) => {
       calls.push("notify");
+      given.notices = notices;
       return options.notifyFails ? Promise.reject(new Error("no messaging")) : Promise.resolve();
     },
     handOver: (h) => {
@@ -54,7 +70,7 @@ function steps(
     },
     log: () => undefined,
   };
-  return { fake, calls, handedOver: () => handedOver };
+  return { fake, calls, given, handedOver: () => handedOver };
 }
 
 test("a changed copy: published, handed over, send-email started, the lock released last", async () => {
@@ -75,12 +91,20 @@ test("a changed copy: published, handed over, send-email started, the lock relea
     "start send-email",
     "release",
   ]);
-  expect(s.handedOver()).toEqual({
+  expect(s.given).toEqual({
+    published: FEED_FILES,
+    told: "20261008T120000Z-f9b33cd7",
+    notices: NOTICES,
+  });
+  const handedOver = s.handedOver();
+  expect(handedOver).toEqual({
     result: "changed",
     published: true,
     trigger: "",
-    files: { "website.json": "{}" },
+    files: { "duplicates.json": "[]", "website.json": "{}" },
   });
+  // In name order, as the golden hand-overs have them (#7).
+  expect(Object.keys(handedOver?.files ?? {})).toEqual(["duplicates.json", "website.json"]);
 });
 
 test("the same schedule: nothing published, the emails still get their turn", async () => {
@@ -250,11 +274,9 @@ test("a run with no hand-over, or nothing asked, fails and sends nothing", async
   expect(m.seen.args).toBeUndefined();
 });
 
-test("the copy's files go to a folder and back by name; a path is refused", async () => {
+test("the copy's files go to a folder by name; a path is refused", async () => {
   const dir = await mkdtemp(path.join(tmpdir(), "hand-over-"));
   await writeMailFiles(dir, { "website.json": "{}", "problem.json": "p" });
   expect(await readFile(path.join(dir, "problem.json"), "utf8")).toBe("p");
-  expect(await readMailFiles(dir)).toEqual({ "website.json": "{}", "problem.json": "p" });
-  expect(await readMailFiles(path.join(dir, "none"))).toEqual({});
   await expect(writeMailFiles(dir, { "../escape.json": "x" })).rejects.toThrow("Not a file name");
 });
