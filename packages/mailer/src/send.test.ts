@@ -1,4 +1,3 @@
-import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,6 +12,7 @@ import dupFixture from "@kmcdc/domain/fixtures/duplicates-2026-10-16.json" with 
 import fixture from "@kmcdc/domain/fixtures/schedule-2026-10-17.json" with { type: "json" };
 import { afterAll, beforeEach, expect, test } from "vitest";
 import site from "../../../data/site.json" with { type: "json" };
+import type { MailMemory } from "./mail-memory.ts";
 import { MailState } from "./mail-state.ts";
 import {
   afterCopy,
@@ -32,8 +32,11 @@ const ALL_ON = parseMailSettings(undefined).settings;
 let dir: string;
 let outbox: string;
 let copyDir: string;
+/** The mail memory afterCopy keeps the website in. */
+let memory: MailMemory;
 
 beforeEach(async () => {
+  memory = { state: MailState.parse({}), websiteAtLastChangesEmail: null };
   dir = await mkdtemp(path.join(tmpdir(), "send-"));
   outbox = path.join(dir, "outbox");
   copyDir = path.join(dir, "mail");
@@ -99,7 +102,7 @@ const copy = (result: "same" | "changed" | "failed", extra: { published?: boolea
   result,
   published: extra.published ?? false,
   settings: ALL_ON,
-  stateDir: path.join(dir, "state"),
+  memory,
 });
 
 /** What a copy that passed its checks leaves: the website as read, and its changes if any. */
@@ -135,30 +138,30 @@ async function withWebsite(website: string, changed: boolean) {
     }),
   );
 }
-const kept = () => readFile(path.join(dir, "state/website.json"), "utf8");
+const kept = () => memory.websiteAtLastChangesEmail;
 
 test("Schedule changes once a day, from the 4:07 AM copy, then the website is kept (AN-1, D62)", async () => {
   const state = MailState.parse({});
   await withWebsite('{"v":"3am"}', true);
   await afterCopy(context("2026-10-17T07:30:00Z", state), copy("changed")); // 3:30 AM Sync now
   expect(await sent()).toEqual([]);
-  expect(existsSync(path.join(dir, "state/website.json"))).toBe(false);
+  expect(kept()).toBeNull();
 
   await withWebsite('{"v":"4am"}', true);
   await afterCopy(context("2026-10-17T08:07:30Z", state), copy("same")); // 4:07 AM, unpublished too
   expect(await sent()).toEqual(["Schedule Changes: 1 New"]);
-  expect(await kept()).toBe('{"v":"4am"}');
+  expect(kept()).toBe('{"v":"4am"}');
   expect(state.changesDue).toBe("2026-10-17T08:07:30.000Z");
 
   await withWebsite('{"v":"4pm"}', true);
   await afterCopy(context("2026-10-17T20:07:30Z", state), copy("changed")); // 4:07 PM
   expect(await sent()).toEqual([]);
-  expect(await kept()).toBe('{"v":"4am"}');
+  expect(kept()).toBe('{"v":"4am"}');
 
   await withWebsite('{"v":"next day"}', false);
   await afterCopy(context("2026-10-18T08:07:30Z", state), copy("same")); // nothing changed
   expect(await sent()).toEqual([]);
-  expect(await kept()).toBe('{"v":"next day"}');
+  expect(kept()).toBe('{"v":"next day"}');
 });
 
 test("Schedule changes: a failed 4:07 AM copy leaves it to the next good copy that day", async () => {
@@ -169,7 +172,7 @@ test("Schedule changes: a failed 4:07 AM copy leaves it to the next good copy th
   await withWebsite('{"v":"4pm"}', true);
   await afterCopy(context("2026-10-17T20:07:30Z", state), copy("changed"));
   expect(await sent()).toEqual(["Schedule Changes: 1 New"]);
-  expect(await kept()).toBe('{"v":"4pm"}');
+  expect(kept()).toBe('{"v":"4pm"}');
 });
 
 test("a Saturday copy sends nothing new, and remembers when it copied (AN-14)", async () => {

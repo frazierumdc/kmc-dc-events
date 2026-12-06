@@ -125,7 +125,7 @@ export async function mailRun(scenario: MailScenario): Promise<MailRun> {
     const mailDir = path.join(work, "mail");
     const stateDir = path.join(work, "mail-state");
     await mkdir(stateDir, { recursive: true });
-    // The memory as the mailer pulls it from the bucket (state-bucket.ts).
+    // The memory as the mailer reads it: its folder (mail-memory.ts), with the bucket's text.
     if (scenario.state)
       await writeFile(
         path.join(stateDir, "state.json"),

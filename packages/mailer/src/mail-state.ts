@@ -1,12 +1,10 @@
 // The mail memory between runs (`mail-state`, email.md §Memory between runs): each
 // program's last dates email and the reminders sent, the last Schedule changes email and the
-// website as it was then (website.json beside this file, D62), and
+// website as it was then (kept beside it, D62), and
 // when KMC DC Events last went out by its timer, when the schedule was last copied, and
-// whether copying is failing (the Problem email's record). Kept in the environment's bucket
-// (state-bucket.ts, docs/architecture/storage.md); a JSON file here.
+// whether copying is failing (the Problem email's record). Read and kept through MailMemory
+// (mail-memory.ts), in the environment's bucket (docs/architecture/storage.md) or a folder.
 
-import { mkdir, readFile, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { SessionRecord } from "@kmcdc/domain";
 import { z } from "zod";
 
@@ -30,7 +28,7 @@ export const MailState = z.object({
   /**
    * When the day's Schedule changes were last dealt with (sent, or nothing to tell): once a
    * day, with the 4:07 AM copy (AN-1, D62). The read of all the website's events it
-   * compared with is kept beside this file as website.json.
+   * compared with is kept beside it (MailMemory's websiteAtLastChangesEmail).
    */
   changesDue: z.string().nullable().default(null),
   /** When KMC DC Events last went out by its timer (once a day, D51). */
@@ -47,20 +45,6 @@ export const MailState = z.object({
     .default(null),
 });
 export type MailState = z.infer<typeof MailState>;
-
-/** The memory, or an empty one when there is none or it can't be read. */
-export async function readMailState(file: string): Promise<MailState> {
-  try {
-    return MailState.parse(JSON.parse(await readFile(file, "utf8")));
-  } catch {
-    return MailState.parse({});
-  }
-}
-
-export async function writeMailState(file: string, state: MailState): Promise<void> {
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, `${JSON.stringify(state, null, 2)}\n`);
-}
 
 export function programState(state: MailState, id: string): ProgramState {
   const existing = state.programs[id];
