@@ -1,12 +1,10 @@
 import { expect, test } from "vitest";
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
 import path from "node:path";
 import { readJobConfig, readUpdateScheduleSettings, UPDATE_SCHEDULE_SETTINGS } from "./config.ts";
 
-test("with nothing set: the default work directory, no trigger, nothing asked of send-email", () => {
+test("with nothing set: no trigger, nothing asked of send-email", () => {
   const config = readJobConfig({});
-  expect(config.workDir).toBe("/tmp/job");
   expect(config.execution).toBeUndefined();
   expect(config.trigger).toBe("");
   expect(config.liveUrl).toBeUndefined();
@@ -21,7 +19,6 @@ test("with nothing set: the default work directory, no trigger, nothing asked of
 
 test("the job's own settings are read as they are", () => {
   const env = {
-    JOB_WORK_DIR: "/work",
     CLOUD_RUN_EXECUTION: "update-schedule-abc12",
     TRIGGER: "wix",
     LIVE_URL: "https://live.example.org/version.json",
@@ -33,7 +30,6 @@ test("the job's own settings are read as they are", () => {
   };
   const config = readJobConfig(env);
   expect(config).toMatchObject({
-    workDir: "/work",
     execution: "update-schedule-abc12",
     trigger: "wix",
     liveUrl: "https://live.example.org/version.json",
@@ -122,12 +118,9 @@ test("update-schedule with a setting missing stops before the lock: exit 1, the 
   const { code, stderr } = await runJob({
     JOB: "update-schedule",
     STATE_BUCKET: "no-such-bucket",
-    JOB_WORK_DIR: path.join(import.meta.dirname, "no-such-dir"),
     ...without("HOSTING_SITE", "REGION"),
   });
   expect(code).toBe(1);
-  // It didn't even make its work folder.
-  expect(existsSync(path.join(import.meta.dirname, "no-such-dir"))).toBe(false);
   expect(stderr.trim()).toBe(
     "The update-schedule job is missing settings: HOSTING_SITE, REGION. Set them on the job in Cloud Run (scripts/setup-update-job.sh).",
   );

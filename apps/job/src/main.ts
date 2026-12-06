@@ -13,12 +13,13 @@
 // SEND_EMAIL_JOB (all but LIVE_URL checked before the lock, config.ts), and TRIGGER=wix when
 // the server's check started it (after a publish it also
 // sends the copy's notifications, as feed-reader@, D65); send-email: the
-// mailer's own (packages/mailer/src/cli.ts). update-schedule calls the copy and the publish
-// as functions in this process (ADR 0019; update-steps.ts wires them); send-email starts the
-// mailer as its own process. Exit 1 when the run failed.
+// mailer's own (docs/configuration.md). update-schedule calls the copy and the publish
+// as functions in this process (ADR 0019; update-steps.ts wires them); send-email calls the
+// mailer's afterCopy in this process after a copy (ADR 0020; send-email-steps.ts wires it),
+// and still starts the mailer as its own process for one email by name. Exit 1 when the run
+// failed.
 
 import { spawn } from "node:child_process";
-import { mkdir, rm } from "node:fs/promises";
 import path from "node:path";
 import {
   accessToken,
@@ -28,19 +29,17 @@ import {
   sendMessage,
   writeLiveVersion,
 } from "@kmcdc/cloud";
-import { SEND_EMAIL, UPDATE_SCHEDULE } from "@kmcdc/domain";
 import { siteFilesOverHttp } from "@kmcdc/publish/publish";
 import { firebaseHosting, httpPublishedSiteReader, liveFeed, readSyncSettings } from "@kmcdc/sync";
 import { jobConfig, readUpdateScheduleSettings } from "./config.ts";
-import { writeMailFiles } from "./hand-over.ts";
 import { sendEmail } from "./send-email.ts";
+import { sendEmailSteps } from "./send-email-steps.ts";
 import { updateSchedule } from "./update-schedule.ts";
 import { updateScheduleSteps } from "./update-steps.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "../../..");
 const config = jobConfig();
 const { env, need } = config;
-const WORK = config.workDir;
 const log = (line: string) => {
   console.log(line);
 };
@@ -78,8 +77,6 @@ async function main(): Promise<number> {
   // each one (ADR 0019).
   const settings = job === "update-schedule" ? readUpdateScheduleSettings(env) : null;
   const bucket = cloudBucket({ bucket: need("STATE_BUCKET"), token });
-  await rm(WORK, { recursive: true, force: true });
-  await mkdir(WORK, { recursive: true });
 
   if (settings) {
     const { trigger, liveUrl } = config;
@@ -134,19 +131,19 @@ async function main(): Promise<number> {
   }
 
   if (job === "send-email") {
-    const mailDir = path.join(WORK, "mail");
-    const read = async (name: string) => (await bucket.read(name))?.text ?? null;
     return sendEmail(
-      {
-        readHandOver: (name) => read(UPDATE_SCHEDULE.handOver(name)),
-        earlierWebsite: () => read(SEND_EMAIL.websiteAtLastChangesEmail),
-        writeFiles: (files) => writeMailFiles(mailDir, files),
+      sendEmailSteps({
+        bucket,
+        bucketName: need("STATE_BUCKET"),
+        env,
+        root: ROOT,
+        // One email by name still runs the mailer as its own process, until #29.
         mail: (args) =>
           timed("mail", () =>
             run("packages/mailer/src/cli.ts", args, { MAIL_STATE_BUCKET: need("STATE_BUCKET") }),
           ),
         log,
-      },
+      }),
       config.email,
     );
   }

@@ -2,8 +2,6 @@
 // (CopyFindings, ADR 0020), in one file in the bucket, so each job reads one name and nothing
 // has to be listed.
 
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
 import { CopyFindings } from "@kmcdc/domain";
 import { z } from "zod";
 
@@ -36,14 +34,4 @@ export function parseHandOver(run: string, text: string): HandOver {
       `The hand-over of ${run} isn't one this send-email reads: ${z.prettifyError(parsed.error)}`,
     );
   return parsed.data;
-}
-
-/** Writes the files into `dir`, which it returns; only plain names, never a path. */
-export async function writeMailFiles(dir: string, files: Record<string, string>): Promise<string> {
-  await mkdir(dir, { recursive: true });
-  for (const [name, text] of Object.entries(files)) {
-    if (name !== path.basename(name)) throw new Error(`Not a file name: ${name}`);
-    await writeFile(path.join(dir, name), text);
-  }
-  return dir;
 }

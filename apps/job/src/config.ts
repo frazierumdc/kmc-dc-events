@@ -64,8 +64,6 @@ export function readUpdateScheduleSettings(env: Env): UpdateScheduleSettings {
 export interface JobConfig {
   /** The whole environment: the programs each step starts inherit it, and the sign-in reads it. */
   env: Env;
-  /** JOB_WORK_DIR: where a run keeps its files. */
-  workDir: string;
   /** Cloud Run's own name for this run; undefined on a developer's machine. */
   execution: string | undefined;
   /** TRIGGER: "wix" when the server's check started the run; "" otherwise. */
@@ -88,7 +86,6 @@ export interface JobConfig {
 export function readJobConfig(env: Env): JobConfig {
   return {
     env,
-    workDir: env.JOB_WORK_DIR ?? "/tmp/job",
     execution: env.CLOUD_RUN_EXECUTION,
     trigger: env.TRIGGER ?? "",
     liveUrl: env.LIVE_URL,
