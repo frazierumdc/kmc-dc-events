@@ -1,0 +1,24 @@
+From: Kadampa Meditation Center DC <app@example.com>
+To: ttp@example.com
+Subject: TTP Dates
+Date: Mon, 12 Oct 2026 12:00:00 GMT
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="kmcdc-golden-boundary"
+
+--kmcdc-golden-boundary
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: base64
+
+RGVhciBUVFAgU2FuZ2hhLAoKTm8gVFRQIGNsYXNzZXMgYXJlIG9uIHRoZSBzY2hlZHVsZSBub3cu
+Cg==
+--kmcdc-golden-boundary
+Content-Type: text/html; charset=UTF-8
+Content-Transfer-Encoding: base64
+
+PGRpdiBzdHlsZT0iZm9udC1mYW1pbHk6LWFwcGxlLXN5c3RlbSxCbGlua01hY1N5c3RlbUZvbnQs
+J1NlZ29lIFVJJyxSb2JvdG8sSGVsdmV0aWNhLEFyaWFsLHNhbnMtc2VyaWY7Zm9udC1zaXplOjE0
+cHg7bGluZS1oZWlnaHQ6MS41O2NvbG9yOiMxYzFjMWU7bWF4LXdpZHRoOjYwMHB4Ij4KPHAgc3R5
+bGU9Im1hcmdpbjowIDAgMTJweDtmb250LXNpemU6MTVweCI+RGVhciBUVFAgU2FuZ2hhLDwvcD4K
+PHAgc3R5bGU9Im1hcmdpbjowIDAgMTJweDtmb250LXNpemU6MTVweCI+Tm8gVFRQIGNsYXNzZXMg
+YXJlIG9uIHRoZSBzY2hlZHVsZSBub3cuPC9wPgo8L2Rpdj4=
+--kmcdc-golden-boundary--
