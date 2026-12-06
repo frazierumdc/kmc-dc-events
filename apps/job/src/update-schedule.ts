@@ -77,7 +77,7 @@ export async function updateSchedule(
         steps.log(`Publishing failed: ${error instanceof Error ? error.message : String(error)}`);
       }
     }
-    await steps.handOver({ result, published, trigger, files: inNameOrder(copied.mail) });
+    await steps.handOver({ result, published, trigger, findings: copied.findings });
     let emailed = false;
     if (result === "failed" || trigger !== "wix") {
       steps.log(`Started ${await steps.startEmail()}`);
@@ -87,13 +87,4 @@ export async function updateSchedule(
   } finally {
     await release();
   }
-}
-
-/**
- * The emails' files in name order. When the copy wrote them to a folder, the hand-over took
- * the order the folder listed them in, which on the Mac and in the golden hand-overs (#7) is
- * name order; send-email reads them by name.
- */
-function inNameOrder(files: Record<string, string>): Record<string, string> {
-  return Object.fromEntries(Object.entries(files).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
 }

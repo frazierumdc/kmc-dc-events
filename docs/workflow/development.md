@@ -115,9 +115,9 @@ On the test site, after a `dev` → `test` release and before the `test` → `ma
 | On an iPhone on the same Wi-Fi | `scripts/dev-cert.sh` once (mkcert), trust the certificate on the phone, then open `https://<mac-name>.local:5173` |
 | Check the Wix feed | `pnpm feed:check` (the token from `your-project-id-dev`'s Secret Manager through gcloud, D61) |
 | Save the feed | `pnpm feed:capture` → `.capture/feed.json` |
-| Try a copy | `pnpm copy --from-file .capture/feed.json` → `.copy/v2/feed/`, `.copy/summary.md` and the emails' inputs in `.copy/mail/`; nothing is published |
+| Try a copy | `pnpm copy --from-file .capture/feed.json` → `.copy/v2/feed/`, `.copy/summary.md` and what the copy found for the emails in `.copy/mail/findings.json`; nothing is published |
 | A test email | `pnpm mail test`: to `.outbox/` (`MAIL_ENV` unset); a real one is the stage's `send-email` job run by hand with `EMAIL=test` ([ci-cd.md](../architecture/ci-cd.md#emails-by-hand)), as the Gmail sign-ins are in Secret Manager (D60) |
-| Email templates | After a copy, `MAIL_ENV=fake pnpm mail duplicates .copy/mail/duplicates.json`, then open `.outbox/`. Schedule changes is made by the send-email job; `pnpm mail changes <file>` takes a `changes.json` saved from one |
+| Email templates | After a copy, `MAIL_ENV=fake pnpm mail after-copy --findings .copy/mail/findings.json --result changed` (everything due, remembered in `.mail-state/`), or `MAIL_ENV=fake pnpm mail duplicates` (from the published schedule), then open `.outbox/`. Schedule changes is made by the send-email job; `pnpm mail changes <file>` takes a `changes.json` saved from one |
 
 What the Mac needs (D57, D61):
 

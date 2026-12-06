@@ -152,11 +152,7 @@ export async function mailRun(scenario: MailScenario): Promise<MailRun> {
         writeFiles: (files) => writeMailFiles(mailDir, files),
         mail: (args) =>
           new Promise((resolve) => {
-            const full = [
-              ...(args[0] === "after-copy" ? [...args, "--dir", mailDir] : args),
-              "--schedule",
-              schedule,
-            ];
+            const full = [...args, "--schedule", schedule];
             execFile(
               process.execPath,
               ["--import", CLOCK, CLI, ...full],

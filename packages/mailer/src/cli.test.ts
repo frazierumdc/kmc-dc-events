@@ -177,5 +177,65 @@ test("an unknown command, a missing file or a bad option: usage, exit 2", async 
   expect((await mail(["bogus"])).code).toBe(2);
   expect((await mail(["changes"])).code).toBe(2);
   expect((await mail(["duplicates", "--to", "everyone"])).code).toBe(2);
-  expect((await mail(["after-copy", "--dir", "x", "--result", "maybe"])).code).toBe(2);
+  expect((await mail(["after-copy", "--findings", "x", "--result", "maybe"])).code).toBe(2);
+  expect((await mail(["after-copy", "--result", "same"])).code).toBe(2);
+});
+
+test("after-copy: what the copy found (findings.json), and the Schedule changes given (ADR 0020)", async () => {
+  const sched = await input("latest.json", latest);
+  const state = path.join(dir, "after-copy", "state.json");
+  const env = { MAIL_STATE_FILE: state };
+  const failed = await input("findings-failed.json", {
+    problem: { problem: "Unreadable: 401 from the feed", failedAt: "2026-10-17T08:07:40Z" },
+    website: null,
+    duplicates: null,
+  });
+  let seen = await readdir(outbox).catch(() => []);
+  const run = (args: string[]) => mail(["after-copy", ...args, "--schedule", sched], env);
+  expect((await run(["--findings", failed, "--result", "failed"])).code).toBe(0);
+  expect(await subjects(seen)).toEqual(["Schedule Copy Failed: Couldn't Read the Website"]);
+
+  const website = `${JSON.stringify({ events: [] })}\n`;
+  const changed = await input("findings-changed.json", {
+    problem: null,
+    website,
+    duplicates: {
+      duplicates: findDuplicates(dupFixture.events.map((e) => SnapshotV2Event.parse(e))),
+      site: schedule.site,
+      copiedAt: COPIED,
+    },
+  });
+  const richmond = schedule.events.find((e) => e.title.startsWith("Richmond"));
+  if (!richmond) throw new Error("no Richmond class");
+  const { id, title, start, end, allDay, page } = richmond;
+  const changes = await input("changes-given.json", {
+    changes: {
+      readAt: COPIED,
+      moved: [],
+      added: [{ id, title, start, end, allDay, place: "Diversity Thrift", page }],
+      cancelled: [],
+      removed: [],
+      edited: [],
+    },
+  });
+  seen = await readdir(outbox);
+  const after = await run(["--findings", changed, "--changes", changes, "--result", "changed"]);
+  expect(after.code).toBe(0);
+  const got = await subjects(seen);
+  expect(got).toContain("Schedule Copying Works Again");
+  expect(got).toContain("Schedule Changes: 1 New");
+  expect(got).toContain("Duplicate Events: 2 Listed Twice, 1 Overlap");
+  // The website as the copy read it is kept, for the next Schedule changes.
+  expect(await readFile(path.join(dir, "after-copy", "website.json"), "utf8")).toBe(website);
+});
+
+test("after-copy: findings of the wrong shape fail the run, exit 1", async () => {
+  const bad = await input("findings-bad.json", { files: { "website.json": "{}" } });
+  const sched = await input("latest.json", latest);
+  const { code, out } = await mail(
+    ["after-copy", "--findings", bad, "--result", "same", "--schedule", sched],
+    { MAIL_STATE_FILE: path.join(dir, "after-copy-bad", "state.json") },
+  );
+  expect(code).toBe(1);
+  expect(out).toMatch(/^after-copy: /m);
 });

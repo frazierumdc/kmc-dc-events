@@ -12,11 +12,12 @@
 //   --featured <file>   featured.json from the stage's bucket (EV-44); without it, the
 //                       published schedule's featured events are kept
 //
-// Writes <out>/summary.md every run, and <out>/mail/ the emails' inputs (mail-inputs.ts):
-// problem.json on a failure, an error in the copy's own code included; after a copy that
-// passed its checks, website.json (all the website's events now, whatever their status: what
-// the send-email job compares for the Schedule changes email, D62; none when that read
-// failed), and duplicates.json when there are any.
+// Writes <out>/summary.md every run, and <out>/mail/findings.json, what the copy found for the
+// emails (CopyFindings, ADR 0020): the Problem on a failure, an error in the copy's own code
+// included; after a copy that passed its checks, the website as read (all the website's
+// events now, whatever their status: what the send-email job compares for the Schedule
+// changes email, D62; null when that read failed), and the Duplicate events when there are
+// any. `pnpm mail after-copy --findings <out>/mail/findings.json` sends what is due.
 // On a change, <out>/notify.json: the notifications for cancelled and moved events, against
 // the published schedule (D65), sent by the update job after its publish. Exit codes: 0 the
 // same as published, 10 changed, 1 failed (nothing to publish), 2 usage. The token comes from
@@ -78,8 +79,7 @@ const outcome = await runCopy({
   now: new Date(),
 });
 
-for (const [name, text] of Object.entries(outcome.mail))
-  await writeFile(path.join(mailDir, name), text);
+await writeFile(path.join(mailDir, "findings.json"), `${JSON.stringify(outcome.findings)}\n`);
 if (outcome.feedFiles) {
   const feedDir = path.join(outDir, "v2/feed");
   await mkdir(path.join(feedDir, "snapshots"), { recursive: true });

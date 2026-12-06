@@ -1,6 +1,6 @@
 // One copy of the website (ADR 0019): reads the feed and the schedule on the site, builds the
 // new schedule, and returns everything a run needs, as values: whether it changed, its
-// summary, the emails' inputs, the files to publish and the notifications. Nothing is written
+// summary, what it found for the emails (CopyFindings, ADR 0020), the files to publish and the notifications. Nothing is written
 // and the process never exits here; the update job calls it, and `pnpm copy` (copy-cli.ts)
 // writes what it returns. An error nobody expected is a failed copy with a Problem email.
 
@@ -11,13 +11,15 @@ import {
   FeedEnvelope,
   notifyChanges,
   SiteSettings,
+  websiteRecord,
+  type CopyFindings,
   type Notice,
   type SnapshotV2,
 } from "@kmcdc/domain";
 import { ROOT } from "./config.ts";
 import { copyWebsite, deliveryLine, failureSummary } from "./copy-website.ts";
 import { FeedError, fetchFeed } from "./fetch-feed.ts";
-import { mailInputs, type ProblemFile } from "./mail-inputs.ts";
+import { duplicatesFound } from "./mail-inputs.ts";
 import { PublishedSiteError, type PublishedSiteReader } from "./published-site-reader.ts";
 
 /** Where the copy reads the website's events. */
@@ -86,11 +88,10 @@ export interface CopyOutcome {
   /** summary.md: what the run says in its log and on the job's page. */
   summary: string;
   /**
-   * The emails' inputs, by file name, as the text of each file (mail-inputs.ts): problem.json
-   * on a failure; after a copy that passed its checks, website.json, and duplicates.json when
-   * there are any.
+   * What the emails need: the Problem on a failure; after a copy that passed its checks, the
+   * website as read (none when that read failed), and the Duplicate events when there are any.
    */
-  mail: Record<string, string>;
+  findings: CopyFindings;
   /**
    * On a change, the files to publish under /v2/feed/, by path below it, as their text:
    * manifest.json, latest.json and snapshots/<version>.json. Null otherwise.
@@ -100,9 +101,6 @@ export interface CopyOutcome {
   notices: Notice[] | null;
 }
 
-/** A mail file's text: the value as JSON, on one line. */
-const mailFile = (value: unknown) => `${JSON.stringify(value)}\n`;
-
 /** The Problem when the copy itself fails: its code, not the website. */
 export const crashProblem = (message: string) =>
   `The copy stopped because of an error in its code: ${message}. Nothing was published; the app keeps the last good schedule.`;
@@ -111,15 +109,18 @@ export async function runCopy(input: RunCopyInput): Promise<CopyOutcome> {
   const { feed: source, now, log = console.error } = input;
   let published: SnapshotV2 | null = null;
   const failed = async (problem: string): Promise<CopyOutcome> => {
-    const file: ProblemFile = {
-      problem,
-      failedAt: now.toISOString(),
-      lastPublishedAt: published ? published.publishedAt : await input.published.publishedAt(),
-    };
     return {
       status: "failed",
       summary: failureSummary(problem),
-      mail: { "problem.json": mailFile(file) },
+      findings: {
+        problem: {
+          problem,
+          failedAt: now.toISOString(),
+          lastPublishedAt: published ? published.publishedAt : await input.published.publishedAt(),
+        },
+        website: null,
+        duplicates: null,
+      },
       feedFiles: null,
       notices: null,
     };
@@ -164,22 +165,23 @@ export async function runCopy(input: RunCopyInput): Promise<CopyOutcome> {
     });
     if (result.status === "failed") return await failed(result.problem);
 
-    const mail: Record<string, string> = {};
     const record = source.saved ? feed : await allEvents;
-    if (record) mail["website.json"] = mailFile(record);
-    const { duplicates } = mailInputs(result.files.snapshot, now.toISOString());
-    if (duplicates) mail["duplicates.json"] = mailFile(duplicates);
+    const findings: CopyFindings = {
+      problem: null,
+      website: record ? websiteRecord(record) : null,
+      duplicates: duplicatesFound(result.files.snapshot, now.toISOString()),
+    };
 
     const delivery = result.status === "changed" && !source.saved ? deliveryLine(feed, now) : null;
     const summary = delivery ? `${result.summary}\n${delivery}\n` : result.summary;
     if (result.status === "same")
-      return { status: "same", summary, mail, feedFiles: null, notices: null };
+      return { status: "same", summary, findings, feedFiles: null, notices: null };
 
     const { snapshot, manifest, json } = result.files;
     return {
       status: "changed",
       summary,
-      mail,
+      findings,
       feedFiles: {
         "manifest.json": `${JSON.stringify(manifest, null, 2)}\n`,
         "latest.json": json,

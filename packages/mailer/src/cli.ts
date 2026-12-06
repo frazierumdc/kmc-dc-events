@@ -1,7 +1,8 @@
 // pnpm mail test                   "Test from the KMC DC App" to the dev list (DEV_EMAILS).
 //                                  A real one: run the stage's send-email job with EMAIL=test.
 // pnpm mail after-copy             everything due after an Update schedule copy (D51):
-//     --dir <copy's mail/ folder>  --result same|changed|failed  [--published]
+//     --findings <copy's mail/findings.json>  --result same|changed|failed  [--published]
+//     [--changes <changes.json>]   the Schedule changes, worked out by the send-email job (D62)
 // One email at once (D55; on Google, the send-email job run with EMAIL=<name>), to its list or with --to me to DEV_EMAILS as a preview:
 // pnpm mail schedule-changes       the last Schedule changes email again
 // pnpm mail changes <file>         Schedule changes from a copy's changes.json (AN-1, AN-2)
@@ -23,12 +24,14 @@
 // (D63, state-bucket.ts); the switches in MAIL_SETTINGS. Links to the repository come from GITHUB_REPOSITORY, or the origin remote (D57). Recipient addresses are never printed (they're secrets, so they stay out of
 // logs). Exit 1 when a send fails (AN-9); 2 for usage.
 
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import path from "node:path";
 import { parseArgs } from "node:util";
-import { parseMailSettings, SiteSettings, SnapshotV2 } from "@kmcdc/domain";
+import { CopyFindings, parseMailSettings, SiteSettings, SnapshotV2 } from "@kmcdc/domain";
 import { cliEnvironment } from "./cli-settings.ts";
 import { mailConfig } from "./config.ts";
+import { writeFindingsFiles } from "./findings-files.ts";
 import { readMailState, writeMailState } from "./mail-state.ts";
 import { accessToken, cloudBucket } from "@kmcdc/cloud";
 import { pullMemory, pushMemory, type Pulled } from "./state-bucket.ts";
@@ -69,7 +72,8 @@ const { values, positionals } = parseArgs({
   allowPositionals: true,
   options: {
     to: { type: "string", default: "list" },
-    dir: { type: "string" },
+    findings: { type: "string" },
+    changes: { type: "string" },
     result: { type: "string" },
     published: { type: "boolean", default: false },
     since: { type: "string" },
@@ -85,7 +89,7 @@ if (
   (command === "changes" && !file) ||
   (to !== "list" && to !== "me") ||
   (command === "after-copy" &&
-    (!values.dir || (result !== "same" && result !== "changed" && result !== "failed")))
+    (!values.findings || (result !== "same" && result !== "changed" && result !== "failed")))
 ) {
   console.error(USAGE);
   process.exit(2);
@@ -163,15 +167,25 @@ if (command === "test") {
     if (command === "after-copy") {
       const { settings, warning } = parseMailSettings(cli.mailSettings);
       if (warning) warn(warning);
-      failures.push(
-        ...(await afterCopy(ctx, {
-          dir: resolve(values.dir ?? ""),
-          result: result as "same" | "changed" | "failed",
-          published: values.published,
-          settings,
-          stateDir: path.dirname(stateFile),
-        })),
+      const findings = CopyFindings.parse(
+        JSON.parse(await readFile(resolve(values.findings ?? ""), "utf8")),
       );
+      const changes = values.changes ? await readFile(resolve(values.changes), "utf8") : null;
+      const dir = await mkdtemp(path.join(tmpdir(), "after-copy-"));
+      try {
+        await writeFindingsFiles(dir, findings, changes);
+        failures.push(
+          ...(await afterCopy(ctx, {
+            dir,
+            result: result as "same" | "changed" | "failed",
+            published: values.published,
+            settings,
+            stateDir: path.dirname(stateFile),
+          })),
+        );
+      } finally {
+        await rm(dir, { recursive: true, force: true });
+      }
     } else if (command === "schedule-changes") await resendScheduleChanges(ctx);
     else if (command === "changes") await sendScheduleChanges(ctx, resolve(file ?? ""));
     else if (command === "duplicates") await sendDuplicates(ctx, file && resolve(file));
