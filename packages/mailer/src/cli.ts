@@ -35,7 +35,7 @@ import {
   type WebsiteReadChanges,
 } from "@kmcdc/domain";
 import { cliEnvironment } from "./cli-settings.ts";
-import { mailConfig } from "./config.ts";
+import { EMAIL_NAMES, sendByName, sendTestEmail, type EmailName } from "./by-name.ts";
 import { mailContext, savedSchedule } from "./mail-context.ts";
 import { accessToken, cloudBucket } from "@kmcdc/cloud";
 import {
@@ -44,36 +44,10 @@ import {
   withMailMemory,
   type MailMemory,
 } from "./mail-memory.ts";
-import {
-  afterCopy,
-  findProgram,
-  resendScheduleChanges,
-  sendBehind,
-  sendDuplicates,
-  sendEvents,
-  sendNextReminders,
-  sendProblem,
-  sendProgramDates,
-  sendScheduleChanges,
-  sendWorking,
-  type SendContext,
-} from "./send.ts";
+import { afterCopy, type SendContext } from "./send.ts";
 
 const ROOT = path.resolve(import.meta.dirname, "../../..");
-const COMMANDS = [
-  "test",
-  "after-copy",
-  "schedule-changes",
-  "changes",
-  "duplicates",
-  "events",
-  "program-fp",
-  "program-ttp",
-  "reminders",
-  "problem",
-  "behind",
-  "working",
-];
+const COMMANDS: string[] = ["test", "after-copy", ...EMAIL_NAMES];
 const USAGE = `Usage: pnpm mail ${COMMANDS.join(" | ")} [file] [--to list|me] [--scheduled]`;
 
 const { values, positionals } = parseArgs({
@@ -112,21 +86,7 @@ const warn = (message: string) => {
 
 if (command === "test") {
   try {
-    const config = mailConfig(env, { outboxDir, list: "dev" });
-    const sentAt = new Date().toISOString();
-    const sent = await config.send({
-      from: config.from,
-      to: config.recipients,
-      subject: "Test from the KMC DC App",
-      text: `This is a test from the KMC DC app, sent ${sentAt} (MAIL_ENV=${config.env}).\n\nIf you got it, emails can reach this list.\n`,
-      html: `<p>This is a test from the KMC DC app, sent ${sentAt} (MAIL_ENV=${config.env}).</p><p>If you got it, emails can reach this list.</p>`,
-    });
-    const recipients = `${String(sent.recipients)} recipient${sent.recipients === 1 ? "" : "s"}`;
-    console.log(
-      config.env === "fake"
-        ? `Wrote ${path.relative(ROOT, sent.id)} (${recipients})`
-        : `Sent to ${recipients} (Gmail message ${sent.id})`,
-    );
+    console.log(await sendTestEmail(env, outboxDir, ROOT));
   } catch (error) {
     warn(`test: ${error instanceof Error ? error.message : String(error)}`);
     process.exitCode = 1;
@@ -200,24 +160,20 @@ async function afterCopyCommand(ctx: SendContext, memory: MailMemory): Promise<s
   );
 }
 
-/** One email by name. */
+/** One email by name, with what is in the file it is given, if any. */
 async function oneEmail(ctx: SendContext): Promise<void> {
-  if (command === "schedule-changes") await resendScheduleChanges(ctx);
-  else if (command === "changes") await sendScheduleChanges(ctx, await readChanges(file ?? ""));
-  else if (command === "duplicates")
-    await sendDuplicates(ctx, file ? DuplicatesFile.parse(await readJson(file)) : undefined);
-  else if (command === "events") {
-    const { settings, warning } = parseMailSettings(cli.mailSettings);
-    if (warning) warn(warning);
-    if (values.scheduled && !settings.events)
-      console.log("KMC DC Events: switched off in MAIL_SETTINGS; not sent.");
-    else await sendEvents(ctx, { scheduled: values.scheduled });
-  } else if (command === "program-fp" || command === "program-ttp")
-    await sendProgramDates(ctx, findProgram(ctx.site, command.slice(8)));
-  else if (command === "reminders") await sendNextReminders(ctx);
-  else if (command === "problem") {
-    if (!file && to !== "me") throw new Error("problem needs a file, or --to me for a preview");
-    await sendProblem(ctx, file ? ProblemFile.parse(await readJson(file)) : undefined);
-  } else if (command === "behind") await sendBehind(ctx, values.since || undefined);
-  else await sendWorking(ctx);
+  const name = command as EmailName;
+  const { settings, warning } = parseMailSettings(cli.mailSettings);
+  if (warning && name === "events") warn(warning);
+  await sendByName(ctx, {
+    name,
+    settings,
+    scheduled: values.scheduled,
+    ...(values.since ? { since: values.since } : {}),
+    ...(name === "changes" ? { changes: await readChanges(file ?? "") } : {}),
+    ...(name === "duplicates" && file
+      ? { duplicates: DuplicatesFile.parse(await readJson(file)) }
+      : {}),
+    ...(name === "problem" && file ? { problem: ProblemFile.parse(await readJson(file)) } : {}),
+  });
 }

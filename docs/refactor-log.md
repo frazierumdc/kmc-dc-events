@@ -565,6 +565,38 @@ Two changes on purpose, besides the crash above: a `featured.json` that isn't JS
 2. In its log: the copy's summary, then `[copy: … s]`, and on a change `Schedule …: … files made`, `Published … as …`, `[publish: … s]`, `[live record: … s]`, `[notifications: … s]`, then `Started send-email-…`.
 3. On a change, the dev site serves the new `/v2/feed/manifest.json`; then the emails `send-email` sends are the ones a run sent before.
 
+## The send-email job runs the mailer in-process
+
+[ADR 0020](adr/0020-the-send-email-job-runs-the-mailer-in-process.md), issues #25 to #29: `send-email` calls the mailer's `afterCopy`, or one email by name (`sendByName`), as functions inside `withMailMemory`, wired in `apps/job/src/send-email-steps.ts`, instead of writing the copy's findings to files and starting `packages/mailer/src/cli.ts` as its own process. The copy hands over one typed `CopyFindings` value; the mail memory is read straight from the bucket (`MailMemory`, with bucket, folder and in-memory adapters). `pnpm mail` stays, as a thin wrapper over the same functions with the memory in a folder. Measured against `main` at `7dbbcab`.
+
+| | Before | After |
+|---|---|---|
+| Processes a send-email run starts besides its own | 1 (the mailer) | 0 |
+| Files a run writes on the machine | `/tmp/job/mail/` (the hand-over's files, and `changes.json`), and `/tmp/job/mail-state/` (the memory, pulled from the bucket and pushed back) | None |
+| How the copy's findings reach the emails | The hand-over's `files`, by name; written to a folder; read back by name with `existsSync` and casts | A `CopyFindings` value, checked when the hand-over is read; an old-shaped hand-over fails the run, naming it, before anything is sent |
+| Reads of the kept website per run | 2 (the job, for the Schedule changes; the mailer, pulling the memory) | 1 |
+| Two runs keeping the memory at once | The second push fails (bucket generations) | The same, now one rule for the bucket, the folder and tests (`WroteFirst`) |
+| The send-email path, tested whole | Only through the mailer's command | `send-email-run.test.ts` and the golden emails run `main.ts`'s wiring with a memory bucket and the fake outbox |
+| Settings | `JOB_WORK_DIR`; the job set `MAIL_STATE_FILE` and `MAIL_STATE_BUCKET` for the mailer | Neither; `MAIL_STATE_FILE` and `MAIL_STATE_BUCKET` are `pnpm mail`'s only |
+| Time to start the mailer and load its code (Mac, average of 5) | 0.12 s | None |
+| Unit and component tests | 974 | 1003 |
+
+### How "behaviour unchanged" was checked
+
+- **The emails and the memory, byte for byte.** Before any change, #25 ran the send-email path as it was (`send-email.ts` with `main.ts`'s wiring, the mailer as its own process, `MAIL_ENV=fake`) in six scenarios at a fixed time: after a `changed` copy with and without a kept memory, a `same` copy, a `failed` copy, a No class reminder, and `EMAIL=events` by its timer. It saved every email, the memory afterwards and the exit code (`apps/job/test/golden/mail/`). `golden-mail.test.ts` runs the path as it is after each slice and compares them; all six are identical after #29, now in one process with the memory in a memory bucket. Only the random MIME boundary is replaced before comparing. The files can no longer be remade, as the code that made them is gone.
+- **The hand-overs.** The golden hand-overs were changed once, on purpose, from `files` to `findings` (#26, in a commit of their own, by a script that checked each file's text); `golden-hand-over.test.ts` compares the in-process update path with them.
+- **`pnpm mail after-copy`**, run twice on one folder at the golden time, sends the same emails as the job and keeps the same `state.json` as the golden `changed-first`.
+- **The image.** No Docker on this machine: the Deploy jobs workflow's start check was run with plain Node. The mailer exits 2 with its usage, and `main.ts` exits 1 ("The job has no JOB setting"). `JOB=send-email EMAIL=test` with `MAIL_ENV=fake` writes the test email, in one process.
+
+Two changes on purpose: a hand-over written before #26 fails the run instead of being read (it is deleted after 7 days); and an `EMAIL` the mailer doesn't know fails the run with exit 1 and the names it knows, instead of the mailer's usage and exit 2.
+
+### What a deployer must check by hand
+
+1. Deploy when no `update-schedule` run is in progress: a `send-email` that an update run on the old image starts reads an old-shaped hand-over and fails, naming it. The next copy's run sends whatever was due.
+2. Deploy the jobs to dev, then run `send-email` by hand with `EMAIL=events` and `TO=me`: one email to `DEV_EMAILS`, and in its log no `[mail: … s]` line, as no mailer process starts.
+3. After the next copy, `send-email`'s log shows `After the copy …` and, if anything was sent, `Mail memory kept in …`; `gcloud storage cat gs://your-project-id-dev-state/send-email/state.json` shows it.
+4. `JOB_WORK_DIR`, if set on either job, can be removed; it is ignored.
+
 ## Not in this round
 
 Refactors 7 to 12 were done after this round, each in its own section above. Nothing of the review's list is left; 12 was not on it.

@@ -11,3 +11,4 @@ export * from "./mail-context.ts";
 export * from "./mail-memory.ts";
 export * from "./mail-state.ts";
 export * from "./send.ts";
+export * from "./by-name.ts";

@@ -3,13 +3,11 @@
 // the send-email path as it was before ADR 0020 (send-email.ts with main.ts's wiring, starting
 // packages/mailer/src/cli.ts as its own process). Every slice of ADR 0020 must keep them byte
 // for byte; this module runs the path as it is now, and only it changes from slice to slice.
-// Since #28, a run after a copy is in this process, through main.ts's wiring
-// (send-email-steps.ts) with the memory in a memory bucket; one email by name still starts the
-// mailer, with its memory in a folder. They can no longer be remade: the code that made them
-// is gone. The fixtures and how they were made: apps/job/test/golden/mail/README.md.
+// Since #29 every run is in this process, through main.ts's wiring (send-email-steps.ts), with
+// the memory in a memory bucket, as the job runs now (ADR 0020). They can no longer be
+// remade: the code that made them is gone. The fixtures and how they were made: apps/job/test/golden/mail/README.md.
 
-import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { memoryBucket, type Stored } from "@kmcdc/cloud";
@@ -23,8 +21,6 @@ import { GOLDEN } from "./test-golden.ts";
 const ROOT = path.resolve(import.meta.dirname, "../../..");
 export const GOLDEN_MAIL = path.join(GOLDEN, "mail");
 const INPUTS = path.join(GOLDEN_MAIL, "inputs");
-const CLI = path.join(ROOT, "packages/mailer/src/cli.ts");
-const CLOCK = path.join(import.meta.dirname, "test-freeze-clock.ts");
 
 /**
  * When every golden send-email run happens: Monday 12 October 2026, 8 AM in Washington, so
@@ -93,7 +89,7 @@ export interface MailRun {
 }
 
 /** The send-email job's environment for the mailer, with nothing from this machine's .env. */
-export function mailerEnv(work: string, now: string): Record<string, string> {
+export function mailerEnv(work: string): Record<string, string> {
   const clean = Object.fromEntries(
     Object.entries(process.env).filter(
       ([k, v]) => v !== undefined && !k.startsWith("MAIL") && !k.startsWith("GITHUB_"),
@@ -110,13 +106,11 @@ export function mailerEnv(work: string, now: string): Record<string, string> {
     ...blank,
     MAIL_ENV: "fake",
     MAIL_OUTBOX: path.join(work, "outbox"),
-    MAIL_STATE_BUCKET: "",
     // A placeholder, so the checkout's git remote is never read.
     GITHUB_REPOSITORY: "example-org/events-app",
     PROJECT: "example-project",
     REGION: "us-east4",
     RUN_URL: "https://console.cloud.google.com/run/jobs/executions/details/us-east4/send-email-x",
-    GOLDEN_NOW: now,
     INIT_CWD: ROOT,
   };
 }
@@ -128,15 +122,14 @@ const MEMORY_FILES = [
 ] as const;
 
 /**
- * One send-email run, as the job makes it now: after a copy, in this process at the fixed
- * time, with the memory in the bucket; one email by name, the mailer as its own process.
+ * One send-email run, as the job makes it now: in this process at the fixed time, through
+ * main.ts's wiring, with the memory in a memory bucket.
  */
 export async function mailRun(scenario: MailScenario): Promise<MailRun> {
   const work = await mkdtemp(path.join(tmpdir(), "golden-mail-"));
   try {
     const now = scenario.now ?? MAIL_NOW;
-    const stateDir = path.join(work, "mail-state");
-    // The memory before the run: in the bucket, and in the folder the mailer reads by name.
+    // The memory before the run, in the bucket.
     const before: Record<string, string> = {};
     if (scenario.state)
       before["state.json"] = await readFile(path.join(INPUTS, scenario.state), "utf8");
@@ -146,12 +139,10 @@ export async function mailRun(scenario: MailScenario): Promise<MailRun> {
         "utf8",
       );
     const files: Record<string, Stored> = {};
-    await mkdir(stateDir, { recursive: true });
     for (const { name, stored } of MEMORY_FILES) {
       const text = before[name];
       if (text === undefined) continue;
       files[stored] = { text, generation: "1" };
-      await writeFile(path.join(stateDir, name), text);
     }
     const run = scenario.handOver;
     if (run)
@@ -161,7 +152,7 @@ export async function mailRun(scenario: MailScenario): Promise<MailRun> {
       };
     const bucket = memoryBucket(files);
 
-    const env = { ...mailerEnv(work, now), MAIL_STATE_FILE: path.join(stateDir, "state.json") };
+    const env = mailerEnv(work);
     const schedule = scenario.schedule
       ? path.join(ROOT, scenario.schedule)
       : path.join(GOLDEN, "inputs/site/v2/feed/latest.json");
@@ -172,23 +163,10 @@ export async function mailRun(scenario: MailScenario): Promise<MailRun> {
       env,
       root: ROOT,
       schedule: savedSchedule(schedule),
-      mail: (args) =>
-        new Promise((resolve) => {
-          execFile(
-            process.execPath,
-            ["--import", CLOCK, CLI, ...args, "--schedule", schedule],
-            { cwd: ROOT, env },
-            (error, out, err) => {
-              lines.push(...out.split("\n"));
-              if (err) process.stderr.write(err);
-              resolve(error ? Number(error.code) : 0);
-            },
-          );
-        }),
       log: (line) => lines.push(line),
     });
     const ask: SendEmailAsk = run ? { run } : (scenario.ask ?? {});
-    const restore = run ? fixClock(now) : () => undefined;
+    const restore = fixClock(now);
     let code: number;
     try {
       code = await sendEmail(steps, ask);
@@ -209,13 +187,10 @@ export async function mailRun(scenario: MailScenario): Promise<MailRun> {
         ),
       })),
     );
-    // After a copy the memory is the bucket's; by name, the mailer's folder.
     const memory: Record<string, string> = {};
     for (const { name, stored } of MEMORY_FILES) {
-      const text = run
-        ? (bucket.files[stored]?.text ?? null)
-        : await readFile(path.join(stateDir, name), "utf8").catch(() => null);
-      if (text !== null) memory[name] = text;
+      const text = bucket.files[stored]?.text;
+      if (text !== undefined) memory[name] = text;
     }
     return { code, emails, memory };
   } finally {
