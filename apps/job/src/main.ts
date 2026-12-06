@@ -8,18 +8,17 @@
 //
 // Settings come from the job's own environment and Secret Manager (set by its deploy):
 // PROJECT, REGION, STATE_BUCKET; update-schedule: LIVE_URL (the live record, where the stage
-// has one), HOSTING_SITE, PUBLIC_BASE_URL (the site's
-// address in its pages), PUBLISHED_URL (the site the copy compares with), WIX_FEED_TOKEN,
-// SEND_EMAIL_JOB (all but LIVE_URL checked before the lock, config.ts), and TRIGGER=wix when
-// the server's check started it (after a publish it also
-// sends the copy's notifications, as feed-reader@, D65); send-email: the
-// mailer's own (docs/configuration.md). update-schedule calls the copy and the publish
-// as functions in this process (ADR 0019; update-steps.ts wires them); send-email calls the
-// mailer's afterCopy in this process after a copy (ADR 0020; send-email-steps.ts wires it),
-// and still starts the mailer as its own process for one email by name. Exit 1 when the run
-// failed.
+// has one), HOSTING_SITE, PUBLIC_BASE_URL (the site's address in its pages), PUBLISHED_URL
+// (the site the copy compares with), WIX_FEED_TOKEN, SEND_EMAIL_JOB (all but LIVE_URL checked
+// before the lock, config.ts), and TRIGGER=wix when the server's check started it (after a
+// publish it also sends the copy's notifications, as feed-reader@, D65); send-email: the
+// mailer's own (docs/configuration.md).
+//
+// Each job is one process that writes no files of its own: update-schedule calls the copy and
+// the publish as functions (ADR 0019; update-steps.ts wires them), and send-email calls the
+// mailer's afterCopy, or one email by name, with the mail memory in the stage's bucket
+// (ADR 0020; send-email-steps.ts wires them). Exit 1 when the run failed.
 
-import { spawn } from "node:child_process";
 import path from "node:path";
 import {
   accessToken,
@@ -44,32 +43,9 @@ const log = (line: string) => {
   console.log(line);
 };
 
-/** Runs one of the repository's programs, its output in this run's log; its exit code. */
-function run(script: string, args: string[], extra: Record<string, string> = {}): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.execPath, [path.join(ROOT, script), ...args], {
-      cwd: ROOT,
-      env: { ...env, ...extra },
-      stdio: "inherit",
-    });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      resolve(code ?? 1);
-    });
-  });
-}
-
 /** This run's name: Cloud Run's own, or the time on the Mac. */
 const runName = config.execution ?? `local-${new Date().toISOString().replace(/[:.]/g, "-")}`;
 const token = () => accessToken(env);
-const timed = async <T>(what: string, work: () => Promise<T>): Promise<T> => {
-  const started = Date.now();
-  try {
-    return await work();
-  } finally {
-    log(`[${what}: ${((Date.now() - started) / 1000).toFixed(1)} s]`);
-  }
-};
 
 async function main(): Promise<number> {
   const job = need("JOB");
@@ -137,11 +113,6 @@ async function main(): Promise<number> {
         bucketName: need("STATE_BUCKET"),
         env,
         root: ROOT,
-        // One email by name still runs the mailer as its own process, until #29.
-        mail: (args) =>
-          timed("mail", () =>
-            run("packages/mailer/src/cli.ts", args, { MAIL_STATE_BUCKET: need("STATE_BUCKET") }),
-          ),
         log,
       }),
       config.email,

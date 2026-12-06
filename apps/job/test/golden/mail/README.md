@@ -9,7 +9,7 @@ Made on 6 December 2026 from commit `08c3d37` (branch `refactor/mail-in-process`
 
 They came from the spawn-based mailer. Every slice of ADR 0020 (#24: #26 to #29) must keep them as they are; remaking them from the new code would make the byte-identical test prove nothing. Only `mailRun` changes from slice to slice, so that it runs the path as it is now. A change that means to change an email edits these files by hand, and says so.
 
-They can no longer be remade: since #28 the after-copy runs call the mailer's `afterCopy` in the test's own process, through `send-email-steps.ts` (`main.ts`'s wiring), with the memory in a memory bucket, and the code that wrote them is gone. `events` still starts the mailer as its own process, until #29.
+They can no longer be remade: since #29 every run calls the mailer in the test's own process, through `send-email-steps.ts` (`main.ts`'s wiring), with the memory in a memory bucket, as the job does; the code that wrote them is gone.
 
 ## The scenarios
 
@@ -39,7 +39,7 @@ Each folder holds:
 
 No production code changed to make these repeatable:
 
-- **The time.** `test-freeze-clock.ts` fixes `new Date()` and `Date.now()`: for the whole process when the mailer is started with `node --import` and `GOLDEN_NOW`, or with `fixClock` around an in-process run. That fixes each email's `Date:` header and every time the memory records.
+- **The time.** `fixClock` (`test-freeze-clock.ts`) fixes `new Date()` and `Date.now()` around each run; when they were made, the mailer was started with `node --import test-freeze-clock.ts` and `GOLDEN_NOW`. That fixes each email's `Date:` header and every time the memory records.
 - **The MIME boundary.** It is random in a real run (`kmcdc-<uuid>`); each email's boundary is replaced with `kmcdc-golden-boundary` after it is written.
 - **The file names.** The outbox names each file by the real time and subject; the run's log says which files it wrote, in order, and they are saved as `NN-<subject>.eml`. Content is compared in that order.
-- **Nothing from this machine.** The mailer's environment has every list secret, `MAIL_FROM`, `MAIL_SETTINGS` and `PUBLISHED_URL` set empty, and placeholder project, region, repository and run URL. The memory before a run is seeded into a memory bucket (after a copy) or a folder (`events`), and read back from there.
+- **Nothing from this machine.** The mailer's environment has every list secret, `MAIL_FROM`, `MAIL_SETTINGS` and `PUBLISHED_URL` set empty, and placeholder project, region, repository and run URL. The memory before a run is seeded into a memory bucket, and read back from there.

@@ -23,7 +23,7 @@ No two files share a name, so a file copied out of the bucket still says what it
 |---|---|---|---|---|
 | `send-email/state.json` | The mail memory ([email.md](email.md#memory-between-runs-mail-state)): what was sent and when, and the Problem email's once-a-day record | `mail-sender@` (Send email) | `mail-sender@` | Kept; older versions for 30 days |
 | `send-email/website-at-last-changes-email.json` | All the website's events as read at the last Schedule changes email, whatever their status, to compare the next one with (D62) | `mail-sender@` | `mail-sender@` | Kept; older versions for 30 days |
-| `update-schedule/runs/<run>/hand-over.json` | What one copy found for the emails, in one file: its result, whether it published, who started it, and the copy's `mail/` files (the website as it read it, the schedule as copied, Duplicate events' and Problem's inputs) | `feed-reader@` (the `update-schedule` job) | `mail-sender@` (the `send-email` job) | Deleted after 7 days |
+| `update-schedule/runs/<run>/hand-over.json` | What one copy found for the emails, in one file: its result, whether it published, who started it, and its findings (`CopyFindings`, ADR 0020: the Problem when it failed, the website as it read it, and the Duplicate events found) | `feed-reader@` (the `update-schedule` job) | `mail-sender@` (the `send-email` job) | Deleted after 7 days |
 | `update-schedule/lock.json` | Who is running now, so there is one run at a time per project; a run that finds it waits, and takes over one older than 20 minutes | `feed-reader@` | `feed-reader@` | Removed when the run ends |
 
 The two `update-schedule/` files are used by the two jobs ([apps/job](../../apps/job/src/main.ts)).
@@ -40,7 +40,7 @@ The two `update-schedule/` files are used by the two jobs ([apps/job](../../apps
 ## Set up and look inside
 
 Once per project, the owner runs `scripts/setup-state-bucket.sh <project>`, which makes the bucket with its versions, its deletion rules and the two accounts' permissions.
-The `send-email` job always uses the bucket (`MAIL_STATE_BUCKET`); on a developer's machine the memory is the folder `.mail-state/` (`state.json` and `website.json`). Both go through `MailMemory` (`packages/mailer/src/mail-memory.ts`, ADR 0020), which reads the memory straight from where it is kept and writes back only what changed.
+The `send-email` job always uses its stage's bucket (`STATE_BUCKET`), in its own process; `pnpm mail` uses a bucket when `MAIL_STATE_BUCKET` names one; on a developer's machine the memory is the folder `.mail-state/` (`state.json` and `website.json`). Both go through `MailMemory` (`packages/mailer/src/mail-memory.ts`, ADR 0020), which reads the memory straight from where it is kept and writes back only what changed.
 
 To look inside: Google Cloud console → Cloud Storage → the bucket, or `gcloud storage ls -r gs://your-project-id-dev-state`.
 To read the mail memory: `gcloud storage cat gs://your-project-id-dev-state/send-email/state.json`.

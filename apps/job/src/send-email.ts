@@ -1,6 +1,6 @@
 // The send-email job (D63): after a copy, everything that is due (D51), from what the copy
-// handed over; or one email by name, as its timer or a person asks. After a copy it runs the
-// mailer's afterCopy in this process, inside the mail memory (ADR 0020). It works out the
+// handed over; or one email by name, as its timer or a person asks. Either way it calls the
+// mailer in this process, inside the mail memory, and starts no other (ADR 0020). It works out the
 // Schedule changes itself, from all the website's events as the copy read them and the read
 // kept at the last Schedule changes email (D62), so the copy never reads the mail memory.
 
@@ -11,8 +11,11 @@ import {
   type WebsiteRecord,
 } from "@kmcdc/domain";
 import {
+  EMAIL_NAMES,
+  isEmailName,
   withMailMemory,
   type AfterCopy,
+  type EmailName,
   type MailMemory,
   type MailMemoryPort,
 } from "@kmcdc/mailer";
@@ -46,9 +49,19 @@ export interface SendEmailSteps {
   memory: MailMemoryPort;
   /** Everything due after a copy (the mailer's afterCopy), with the memory; its failures. */
   afterCopy: (copy: Omit<AfterCopy, "settings">, memory: MailMemory) => Promise<string[]>;
-  /** Runs the mailer with these arguments, for one email by name; its exit code. */
-  mail: (args: string[]) => Promise<number>;
+  /** One email by name (the mailer's sendByName), with the memory; throws when not sent. */
+  emailByName: (ask: OneEmail, memory: MailMemory) => Promise<void>;
+  /** The test email to DEV_EMAILS, which needs no memory; a line saying where it went. */
+  testEmail: () => Promise<string>;
   log: (line: string) => void;
+}
+
+/** One email by name, as the job is asked for it: to its list or as a preview (`me`). */
+export interface OneEmail {
+  name: EmailName;
+  to: "list" | "me";
+  scheduled: boolean;
+  since?: string;
 }
 
 /** What a run of the job is asked: after a copy (`run`), or one email by name. */
@@ -88,11 +101,36 @@ export async function sendEmail(steps: SendEmailSteps, ask: SendEmailAsk): Promi
     return failures.length > 0 ? 1 : 0;
   }
   if (!ask.email) throw new Error("Nothing asked: set RUN (after a copy) or EMAIL (one email).");
-  return steps.mail([
-    ask.email,
-    "--to",
-    ask.to === "me" ? "me" : "list",
-    ...(ask.scheduled ? ["--scheduled"] : []),
-    ...(ask.since ? ["--since", ask.since] : []),
-  ]);
+  const name = ask.email;
+  const failed = (error: unknown) =>
+    `${name}: ${error instanceof Error ? error.message : String(error)}`;
+  if (name === "test") {
+    try {
+      steps.log(await steps.testEmail());
+      return 0;
+    } catch (error) {
+      steps.log(failed(error));
+      return 1;
+    }
+  }
+  if (!isEmailName(name))
+    throw new Error(`EMAIL must be test or one of ${EMAIL_NAMES.join(", ")}; not ${name}.`);
+  const one: OneEmail = {
+    name,
+    to: ask.to === "me" ? "me" : "list",
+    scheduled: ask.scheduled ?? false,
+    ...(ask.since ? { since: ask.since } : {}),
+  };
+  // A failed send is remembered as far as it went: the memory is kept either way.
+  const failures = await withMailMemory(
+    steps.memory,
+    (memory) =>
+      steps.emailByName(one, memory).then(
+        () => [],
+        (error: unknown) => [failed(error)],
+      ),
+    steps.log,
+  );
+  for (const failure of failures) steps.log(failure);
+  return failures.length > 0 ? 1 : 0;
 }

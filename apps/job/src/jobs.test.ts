@@ -9,7 +9,7 @@ import { inMemoryMailMemory, type AfterCopy } from "@kmcdc/mailer";
 import { expect, test } from "vitest";
 import fixtures from "@kmcdc/sync/fixtures/wix-events.json" with { type: "json" };
 import { HandOver } from "./hand-over.ts";
-import { scheduleChanges, sendEmail, type SendEmailSteps } from "./send-email.ts";
+import { scheduleChanges, sendEmail, type OneEmail, type SendEmailSteps } from "./send-email.ts";
 import { updateSchedule, type CopyResult, type UpdateScheduleSteps } from "./update-schedule.ts";
 
 // The two jobs' rules (D63), with every step faked: what runs, in which order, for each
@@ -205,13 +205,20 @@ test("Schedule changes: worked out here, from the website now and the read kept 
 });
 
 function mailSteps(handOver: unknown, earlier: string | null = null) {
-  const seen: { copy?: Omit<AfterCopy, "settings">; args?: string[]; read?: string } = {};
+  const seen: {
+    copy?: Omit<AfterCopy, "settings">;
+    one?: OneEmail;
+    test?: boolean;
+    read?: string;
+  } = {};
   const memory = inMemoryMailMemory(
     earlier === null
       ? {}
       : { [SEND_EMAIL.websiteAtLastChangesEmail]: { text: earlier, generation: "1" } },
   );
   let failures: string[] = [];
+  let sendFails = false;
+  const logged: string[] = [];
   const fake: SendEmailSteps = {
     readHandOver: (run) => {
       seen.read = run;
@@ -224,18 +231,25 @@ function mailSteps(handOver: unknown, earlier: string | null = null) {
       if (copy.changes) mem.websiteAtLastChangesEmail = copy.findings.website;
       return Promise.resolve(failures);
     },
-    mail: (args) => {
-      seen.args = args;
-      return Promise.resolve(0);
+    emailByName: (one, mem) => {
+      seen.one = one;
+      if (one.name === "events") mem.state.eventsSent = "2026-10-12";
+      return sendFails ? Promise.reject(new Error("Gmail refused it")) : Promise.resolve();
     },
-    log: () => undefined,
+    testEmail: () => {
+      seen.test = true;
+      return Promise.resolve("Wrote .outbox/test.eml (1 recipient)");
+    },
+    log: (line) => logged.push(line),
   };
   return {
     fake,
     seen,
     memory,
+    logged,
     failWith: (f: string[]) => {
       failures = f;
+      sendFails = true;
     },
   };
 }
@@ -245,7 +259,7 @@ test("after a copy: afterCopy gets the copy's findings and this job's Schedule c
   const m = mailSteps(handOver, JSON.stringify(feed(events.slice(1))));
   expect(await sendEmail(m.fake, { run: "update-schedule-xyz" })).toBe(0);
   expect(m.seen.read).toBe("update-schedule-xyz");
-  expect(m.seen.args).toBeUndefined();
+  expect(m.seen.one).toBeUndefined();
   expect(m.seen.copy?.result).toBe("changed");
   expect(m.seen.copy?.published).toBe(true);
   expect(m.seen.copy?.findings).toEqual(found());
@@ -298,30 +312,54 @@ test("a hand-over of another shape fails the run, saying what is wrong, and send
   await expect(sendEmail(m.fake, { run: "r" })).rejects.toThrow(
     /isn't one this send-email reads: .*website/s,
   );
-  expect(m.seen.args).toBeUndefined();
+  expect(m.seen.one).toBeUndefined();
 });
 
 test("one email by name, as its timer or a person asks", async () => {
   const timer = mailSteps(null);
-  await sendEmail(timer.fake, { email: "events", scheduled: true });
-  expect(timer.seen.args).toEqual(["events", "--to", "list", "--scheduled"]);
+  expect(await sendEmail(timer.fake, { email: "events", scheduled: true })).toBe(0);
+  expect(timer.seen.one).toEqual({ name: "events", to: "list", scheduled: true });
+  // What it sent is remembered: the memory is kept after the email.
+  expect(timer.memory.files[SEND_EMAIL.state]?.text).toContain('"eventsSent": "2026-10-12"');
   const alarm = mailSteps(null);
   await sendEmail(alarm.fake, { email: "behind", since: "2026-11-12T01:45:00Z" });
-  expect(alarm.seen.args).toEqual(["behind", "--to", "list", "--since", "2026-11-12T01:45:00Z"]);
+  expect(alarm.seen.one).toEqual({
+    name: "behind",
+    to: "list",
+    scheduled: false,
+    since: "2026-11-12T01:45:00Z",
+  });
   const person = mailSteps(null);
   await sendEmail(person.fake, { email: "duplicates", to: "me" });
-  expect(person.seen.args).toEqual(["duplicates", "--to", "me"]);
+  expect(person.seen.one).toEqual({ name: "duplicates", to: "me", scheduled: false });
+});
+
+test("one email by name that couldn't be sent fails the run, naming it", async () => {
+  const m = mailSteps(null);
+  m.failWith([]);
+  expect(await sendEmail(m.fake, { email: "reminders" })).toBe(1);
+  expect(m.logged).toContain("reminders: Gmail refused it");
+});
+
+test("an email by a name the mailer doesn't know fails the run and sends nothing", async () => {
+  const m = mailSteps(null);
+  await expect(sendEmail(m.fake, { email: "weekly" })).rejects.toThrow(
+    "EMAIL must be test or one of schedule-changes",
+  );
+  expect(m.seen.one).toBeUndefined();
 });
 
 test("a test email: the job run with EMAIL=test runs the mailer's test (the only way to send a real one)", async () => {
   const m = mailSteps(null);
-  await sendEmail(m.fake, { email: "test" });
-  expect(m.seen.args).toEqual(["test", "--to", "list"]);
+  expect(await sendEmail(m.fake, { email: "test" })).toBe(0);
+  expect(m.seen.test).toBe(true);
+  expect(m.seen.one).toBeUndefined();
+  expect(m.logged).toEqual(["Wrote .outbox/test.eml (1 recipient)"]);
 });
 
 test("a run with no hand-over, or nothing asked, fails and sends nothing", async () => {
   const m = mailSteps(null);
   await expect(sendEmail(m.fake, { run: "missing" })).rejects.toThrow("No hand-over");
   await expect(sendEmail(m.fake, {})).rejects.toThrow("Nothing asked");
-  expect(m.seen.args).toBeUndefined();
+  expect(m.seen.one).toBeUndefined();
 });

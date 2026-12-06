@@ -40,10 +40,9 @@ async function stage() {
   const steps = sendEmailSteps({
     bucket,
     bucketName: "gs://test-state",
-    env: mailerEnv(work, MAIL_NOW),
+    env: mailerEnv(work),
     root: ROOT,
     schedule: savedSchedule(path.join(GOLDEN, "inputs/site/v2/feed/latest.json")),
-    mail: () => Promise.reject(new Error("no email by name in these runs")),
     log: (line) => lines.push(line),
   });
   return { bucket, steps, lines };
