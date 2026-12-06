@@ -3,7 +3,7 @@
 // schedule copy. The CLI (cli.ts) reads the settings and files and writes the memory.
 
 import { existsSync } from "node:fs";
-import { copyFile, mkdir, readFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   classDaysWithout,
@@ -25,9 +25,11 @@ import {
   type NoClass,
   type Program,
   type SiteSettings,
+  type WebsiteRecord,
 } from "@kmcdc/domain";
 import { mailConfig, type MailList } from "./config.ts";
 import { reportProblem, reportWorking } from "./copy-problem.ts";
+import type { MailMemory } from "./mail-memory.ts";
 import { programState, type MailState } from "./mail-state.ts";
 import {
   duplicatesEmail,
@@ -310,8 +312,8 @@ export interface AfterCopy {
   /** The new schedule was published. */
   published: boolean;
   settings: MailSettings;
-  /** Where the mail memory is kept: the website as at the last Schedule changes goes here. */
-  stateDir: string;
+  /** The mail memory: the website as at the last Schedule changes is kept here. */
+  memory: MailMemory;
 }
 
 /**
@@ -350,8 +352,7 @@ export async function afterCopy(ctx: SendContext, copy: AfterCopy): Promise<stri
       await step("Schedule changes", () => sendScheduleChanges(ctx, changes));
     // A failed send keeps the earlier copy, so the next good copy that day tries again.
     if (failures.length === before) {
-      await mkdir(copy.stateDir, { recursive: true });
-      await copyFile(website, path.join(copy.stateDir, "website.json"));
+      copy.memory.websiteAtLastChangesEmail = (await readFile(website, "utf8")) as WebsiteRecord;
       ctx.state.changesDue = ctx.now.toISOString();
     }
   }

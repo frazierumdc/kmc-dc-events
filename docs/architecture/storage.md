@@ -40,7 +40,7 @@ The two `update-schedule/` files are used by the two jobs ([apps/job](../../apps
 ## Set up and look inside
 
 Once per project, the owner runs `scripts/setup-state-bucket.sh <project>`, which makes the bucket with its versions, its deletion rules and the two accounts' permissions.
-The `send-email` job always uses the bucket (`MAIL_STATE_BUCKET`); on a developer's machine the memory is a local file.
+The `send-email` job always uses the bucket (`MAIL_STATE_BUCKET`); on a developer's machine the memory is the folder `.mail-state/` (`state.json` and `website.json`). Both go through `MailMemory` (`packages/mailer/src/mail-memory.ts`, ADR 0020), which reads the memory straight from where it is kept and writes back only what changed.
 
 To look inside: Google Cloud console → Cloud Storage → the bucket, or `gcloud storage ls -r gs://your-project-id-dev-state`.
 To read the mail memory: `gcloud storage cat gs://your-project-id-dev-state/send-email/state.json`.

@@ -19,9 +19,9 @@
 //
 // MAIL_ENV fake or unset writes to .outbox/ (or MAIL_OUTBOX) instead of sending. Settings come
 // from the environment, or from a gitignored .env at the repository root: the schedule from
-// PUBLISHED_URL (the send-email job has its own; on the Mac, set it) or --schedule <file>; the memory in MAIL_STATE_FILE
-// (default .mail-state/state.json), kept in the project's bucket when MAIL_STATE_BUCKET names it
-// (D63, state-bucket.ts); the switches in MAIL_SETTINGS. Links to the repository come from GITHUB_REPOSITORY, or the origin remote (D57). Recipient addresses are never printed (they're secrets, so they stay out of
+// PUBLISHED_URL (the send-email job has its own; on the Mac, set it) or --schedule <file>; the memory
+// (mail-memory.ts) in the project's bucket when MAIL_STATE_BUCKET names it (D63), otherwise in the
+// folder of MAIL_STATE_FILE (default .mail-state/); the switches in MAIL_SETTINGS. Links to the repository come from GITHUB_REPOSITORY, or the origin remote (D57). Recipient addresses are never printed (they're secrets, so they stay out of
 // logs). Exit 1 when a send fails (AN-9); 2 for usage.
 
 import { mkdtemp, readFile, rm } from "node:fs/promises";
@@ -32,9 +32,13 @@ import { CopyFindings, parseMailSettings, SiteSettings, SnapshotV2 } from "@kmcd
 import { cliEnvironment } from "./cli-settings.ts";
 import { mailConfig } from "./config.ts";
 import { writeFindingsFiles } from "./findings-files.ts";
-import { readMailState, writeMailState } from "./mail-state.ts";
 import { accessToken, cloudBucket } from "@kmcdc/cloud";
-import { pullMemory, pushMemory, type Pulled } from "./state-bucket.ts";
+import {
+  bucketMailMemory,
+  folderMailMemory,
+  withMailMemory,
+  type MailMemory,
+} from "./mail-memory.ts";
 import { repositoryUrl } from "./repository.ts";
 import {
   afterCopy,
@@ -130,93 +134,95 @@ if (command === "test") {
     return scheduleRead;
   };
   const repository = repositoryUrl(env, ROOT);
-  // The memory comes from the environment's bucket where it has one (D63). A bucket that
-  // can't be read stops the run before anything is sent: sending without the memory would
-  // send again what already went out.
-  const bucket = cli.stateBucket
-    ? cloudBucket({ bucket: cli.stateBucket, token: () => accessToken(env) })
-    : null;
-  let pulled: Pulled | null = null;
-  if (bucket) {
-    try {
-      pulled = await pullMemory(bucket, path.dirname(stateFile));
-    } catch (error) {
-      warn(`mail memory: ${error instanceof Error ? error.message : String(error)}`);
-      process.exit(1);
-    }
-  }
-  const ctx: SendContext = {
-    env,
-    outboxDir,
-    to,
-    now: new Date(),
-    // The run's own log when it names one; otherwise the Update schedule job's page.
-    runUrl: cli.runUrl ?? cli.updateJobUrl,
-    updateJobUrl: cli.updateJobUrl,
-    repositoryUrl: repository,
-    site: SiteSettings.parse(JSON.parse(await readFile(path.join(ROOT, "data/site.json"), "utf8"))),
-    schedule,
-    state: await readMailState(stateFile),
-    log: (line) => {
-      console.log(line);
-    },
-  };
+  // The memory comes from the environment's bucket where it has one (D63), or the folder of
+  // MAIL_STATE_FILE. A bucket that can't be read stops the run before anything is sent:
+  // sending without the memory would send again what already went out.
+  const memoryPort = cli.stateBucket
+    ? bucketMailMemory(
+        cloudBucket({ bucket: cli.stateBucket, token: () => accessToken(env) }),
+        cli.stateBucket,
+      )
+    : folderMailMemory(path.dirname(stateFile));
+  /** One mail command with the memory; what failed goes into `failures`. */
+  const run = async (memory: MailMemory, failures: string[]): Promise<void> => {
+    const ctx: SendContext = {
+      env,
+      outboxDir,
+      to,
+      now: new Date(),
+      // The run's own log when it names one; otherwise the Update schedule job's page.
+      runUrl: cli.runUrl ?? cli.updateJobUrl,
+      updateJobUrl: cli.updateJobUrl,
+      repositoryUrl: repository,
+      site: SiteSettings.parse(
+        JSON.parse(await readFile(path.join(ROOT, "data/site.json"), "utf8")),
+      ),
+      schedule,
+      state: memory.state,
+      log: (line) => {
+        console.log(line);
+      },
+    };
 
+    try {
+      if (command === "after-copy") failures.push(...(await afterCopyCommand(ctx, memory)));
+      else await oneEmail(ctx);
+    } catch (error) {
+      failures.push(`${command}: ${error instanceof Error ? error.message : String(error)}`);
+    }
+  };
   const failures: string[] = [];
   try {
-    if (command === "after-copy") {
-      const { settings, warning } = parseMailSettings(cli.mailSettings);
-      if (warning) warn(warning);
-      const findings = CopyFindings.parse(
-        JSON.parse(await readFile(resolve(values.findings ?? ""), "utf8")),
-      );
-      const changes = values.changes ? await readFile(resolve(values.changes), "utf8") : null;
-      const dir = await mkdtemp(path.join(tmpdir(), "after-copy-"));
-      try {
-        await writeFindingsFiles(dir, findings, changes);
-        failures.push(
-          ...(await afterCopy(ctx, {
-            dir,
-            result: result as "same" | "changed" | "failed",
-            published: values.published,
-            settings,
-            stateDir: path.dirname(stateFile),
-          })),
-        );
-      } finally {
-        await rm(dir, { recursive: true, force: true });
-      }
-    } else if (command === "schedule-changes") await resendScheduleChanges(ctx);
-    else if (command === "changes") await sendScheduleChanges(ctx, resolve(file ?? ""));
-    else if (command === "duplicates") await sendDuplicates(ctx, file && resolve(file));
-    else if (command === "events") {
-      const { settings, warning } = parseMailSettings(cli.mailSettings);
-      if (warning) warn(warning);
-      if (values.scheduled && !settings.events)
-        console.log("KMC DC Events: switched off in MAIL_SETTINGS; not sent.");
-      else await sendEvents(ctx, { scheduled: values.scheduled });
-    } else if (command === "program-fp" || command === "program-ttp")
-      await sendProgramDates(ctx, findProgram(ctx.site, command.slice(8)));
-    else if (command === "reminders") await sendNextReminders(ctx);
-    else if (command === "problem") {
-      if (!file && to !== "me") throw new Error("problem needs a file, or --to me for a preview");
-      await sendProblem(ctx, file && resolve(file));
-    } else if (command === "behind") await sendBehind(ctx, values.since || undefined);
-    else await sendWorking(ctx);
+    await withMailMemory(memoryPort, (memory) => run(memory, failures), console.log);
   } catch (error) {
-    failures.push(`${command}: ${error instanceof Error ? error.message : String(error)}`);
-  }
-  await writeMailState(stateFile, ctx.state);
-  if (bucket && pulled) {
-    try {
-      const written = await pushMemory(bucket, path.dirname(stateFile), pulled);
-      if (written.length > 0) console.log(`Mail memory kept in ${cli.stateBucket ?? ""}`);
-    } catch (error) {
-      failures.push(`mail memory: ${error instanceof Error ? error.message : String(error)}`);
-    }
+    failures.push(`mail memory: ${error instanceof Error ? error.message : String(error)}`);
   }
   for (const f of failures) warn(f);
   if (failures.length > 0) process.exitCode = 1;
+}
+
+/** after-copy: everything due after a copy, from its findings (and the job's changes). */
+async function afterCopyCommand(ctx: SendContext, memory: MailMemory): Promise<string[]> {
+  const { settings, warning } = parseMailSettings(cli.mailSettings);
+  if (warning) warn(warning);
+  const findings = CopyFindings.parse(
+    JSON.parse(await readFile(resolve(values.findings ?? ""), "utf8")),
+  );
+  const changes = values.changes ? await readFile(resolve(values.changes), "utf8") : null;
+  const dir = await mkdtemp(path.join(tmpdir(), "after-copy-"));
+  try {
+    await writeFindingsFiles(dir, findings, changes);
+    return await afterCopy(ctx, {
+      dir,
+      result: result as "same" | "changed" | "failed",
+      published: values.published,
+      settings,
+      memory,
+    });
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** One email by name. */
+async function oneEmail(ctx: SendContext): Promise<void> {
+  if (command === "schedule-changes") await resendScheduleChanges(ctx);
+  else if (command === "changes") await sendScheduleChanges(ctx, resolve(file ?? ""));
+  else if (command === "duplicates") await sendDuplicates(ctx, file && resolve(file));
+  else if (command === "events") {
+    const { settings, warning } = parseMailSettings(cli.mailSettings);
+    if (warning) warn(warning);
+    if (values.scheduled && !settings.events)
+      console.log("KMC DC Events: switched off in MAIL_SETTINGS; not sent.");
+    else await sendEvents(ctx, { scheduled: values.scheduled });
+  } else if (command === "program-fp" || command === "program-ttp")
+    await sendProgramDates(ctx, findProgram(ctx.site, command.slice(8)));
+  else if (command === "reminders") await sendNextReminders(ctx);
+  else if (command === "problem") {
+    if (!file && to !== "me") throw new Error("problem needs a file, or --to me for a preview");
+    await sendProblem(ctx, file && resolve(file));
+  } else if (command === "behind") await sendBehind(ctx, values.since || undefined);
+  else await sendWorking(ctx);
 }
 
 /** The schedule the emails list: a file, or the published one. */
