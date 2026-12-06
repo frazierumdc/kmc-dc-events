@@ -9,11 +9,11 @@ Made on 4 December 2026 from commit `869e08a` (`main`), for issue #7.
 
 Every copy runs at **2026-10-08T12:00:00Z**. When they were made, `test-freeze-clock.ts` was loaded with `node --import` and fixed `new Date()` and `Date.now()`; the in-process run is given the time. The trigger is `""` (the timer), and the publish succeeds (since #12, to a fake Hosting).
 
-| File | Feed | Compared with | Result | Mail files |
+| File | Feed | Compared with | Result | Findings |
 |---|---|---|---|---|
-| `changed.hand-over.json` | `inputs/feed.json` | the saved site | changed | `website.json`, `duplicates.json` |
-| `same.hand-over.json` | `inputs/feed-published.json` | the saved site | same | `website.json` |
-| `failed.hand-over.json` | `inputs/feed-malformed.json` | the saved site | failed | `problem.json`, with `lastPublishedAt` from the site |
+| `changed.hand-over.json` | `inputs/feed.json` | the saved site | changed | `website`, `duplicates` |
+| `same.hand-over.json` | `inputs/feed-published.json` | the saved site | same | `website` |
+| `failed.hand-over.json` | `inputs/feed-malformed.json` | the saved site | failed | `problem`, with `lastPublishedAt` from the site |
 
 ## The inputs
 
@@ -33,4 +33,8 @@ The golden hand-overs themselves aren't remade: they came from the old, spawn-ba
 ## Two things the comparison allows
 
 - **The copy reads the saved feed (`--from-file`).** On the job it reads the live feed, and `website.json` then comes from a second read of all the website's events. With a saved feed it's the feed itself. Both paths write what they read in the same way.
-- **The `files` are in name order.** The old code added them in the order the work folder listed them, which depends on the file system; they were saved in name order. Since #12 the job writes them in name order itself, so the hand-over is compared as written. `send-email` reads them by name.
+- **The `files` were in name order.** The old code added them in the order the work folder listed them, which depends on the file system; they were saved in name order. From #12 the job wrote them in name order itself. Since #26 there is no `files` map (below).
+
+## Edited once, on purpose: `files` became `findings` (#26)
+
+[ADR 0020](../../../../docs/adr/0020-the-send-email-job-runs-the-mailer-in-process.md) changes the hand-over's shape: the emails' files by name became one typed `CopyFindings` value. Each golden hand-over was converted by hand, in its own commit: `problem.json` and `duplicates.json` became the `problem` and `duplicates` values they held (each file was that value as JSON, so nothing was lost), `website.json`'s text became `website` unchanged, and a file that wasn't there became `null`. The in-process update path then wrote exactly the converted files, byte for byte.
