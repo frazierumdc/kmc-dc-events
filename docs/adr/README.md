@@ -29,6 +29,7 @@ Later numbers are decisions made during the refactor ([refactor-log.md](../refac
 | [0017](0017-the-pipeline-runs-only-on-the-cloud.md) | The pipeline runs only on Google Cloud; the GitHub-workflow path is retired | Accepted |
 | [0018](0018-functions-deploy-folder-separate-from-the-workspace-package.md) | The functions are deployed from a generated folder, not from the workspace package | Accepted |
 | [0019](0019-the-update-job-runs-the-copy-and-publish-in-process.md) | The update job runs the copy and the publish in its own process, as functions | Accepted |
+| [0020](0020-the-send-email-job-runs-the-mailer-in-process.md) | The send-email job runs the mailer in its own process, and the copy hands over its findings as one typed value | Accepted |
 
 ## Decision numbers in code and docs
 
