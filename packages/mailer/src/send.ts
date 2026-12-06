@@ -2,8 +2,6 @@
 // one function per email for Send email, and `afterCopy` for what is due after an Update
 // schedule copy. The CLI (cli.ts) reads the settings and files and writes the memory.
 
-import { existsSync } from "node:fs";
-import { readFile } from "node:fs/promises";
 import path from "node:path";
 import {
   classDaysWithout,
@@ -24,8 +22,11 @@ import {
   type MailSettings,
   type NoClass,
   type Program,
+  type CopyFindings,
+  type DuplicatesFile,
+  type ProblemFile,
   type SiteSettings,
-  type WebsiteRecord,
+  type WebsiteReadChanges,
 } from "@kmcdc/domain";
 import { mailConfig, type MailList } from "./config.ts";
 import { reportProblem, reportWorking } from "./copy-problem.ts";
@@ -87,15 +88,13 @@ async function send(ctx: SendContext, list: MailList, make: () => Email): Promis
   return email;
 }
 
-async function readJson(file: string): Promise<Record<string, unknown>> {
-  return JSON.parse(await readFile(file, "utf8")) as Record<string, unknown>;
-}
-
-/** Schedule changes from a copy's `changes.json`; kept, to send again on request. */
-export async function sendScheduleChanges(ctx: SendContext, file: string): Promise<void> {
-  const input = await readJson(file);
-  const changes = { ...(input as unknown as ScheduleChangesInput), runUrl: ctx.runUrl };
-  const email = await send(ctx, "schedule-changes", () => scheduleChangesEmail(changes));
+/** Schedule changes, worked out by the send-email job (D62); kept, to send again on request. */
+export async function sendScheduleChanges(
+  ctx: SendContext,
+  changes: WebsiteReadChanges,
+): Promise<void> {
+  const input: ScheduleChangesInput = { changes, runUrl: ctx.runUrl };
+  const email = await send(ctx, "schedule-changes", () => scheduleChangesEmail(input));
   if (!preview(ctx)) ctx.state.scheduleChanges = email;
 }
 
@@ -109,10 +108,10 @@ export async function resendScheduleChanges(ctx: SendContext): Promise<void> {
   await send(ctx, "schedule-changes", () => last);
 }
 
-/** Duplicate events from a copy's `duplicates.json`, or from the published schedule. */
-export async function sendDuplicates(ctx: SendContext, file?: string): Promise<void> {
+/** Duplicate events as a copy found them, or from the published schedule. */
+export async function sendDuplicates(ctx: SendContext, found?: DuplicatesFile): Promise<void> {
   let input: DuplicatesInput;
-  if (file) input = (await readJson(file)) as unknown as DuplicatesInput;
+  if (found) input = found;
   else {
     const schedule = await ctx.schedule();
     input = {
@@ -234,18 +233,12 @@ export async function sendNextReminders(ctx: SendContext): Promise<void> {
   }
 }
 
-/** Problem from a copy's `problem.json`, at most once a day; or a preview of one. */
-export async function sendProblem(ctx: SendContext, file?: string): Promise<void> {
-  const input = file
-    ? ((await readJson(file)) as {
-        problem: string;
-        failedAt: string;
-        lastPublishedAt?: string | null;
-      })
-    : {
-        problem: "Unreadable: Could not reach the feed (a preview: nothing failed).",
-        failedAt: ctx.now.toISOString(),
-      };
+/** Problem as a copy found it, at most once a day; or a preview of one. */
+export async function sendProblem(ctx: SendContext, found?: ProblemFile): Promise<void> {
+  const input: ProblemFile = found ?? {
+    problem: "Unreadable: Could not reach the feed (a preview: nothing failed).",
+    failedAt: ctx.now.toISOString(),
+  };
   const make = () =>
     problemEmail({
       kind: "failed",
@@ -305,22 +298,31 @@ export async function sendWorking(ctx: SendContext): Promise<void> {
   if (result === "none") ctx.log("Copying wasn't failing; nothing to send.");
 }
 
+/** What one copy left for the emails, as values (ADR 0020). */
 export interface AfterCopy {
-  /** The copy's `mail/` folder. */
-  dir: string;
   result: "same" | "changed" | "failed";
   /** The new schedule was published. */
   published: boolean;
+  /** What the copy found: the Problem, the website as read, the Duplicate events. */
+  findings: CopyFindings;
+  /**
+   * What changed on the website since the read kept at the last Schedule changes email,
+   * worked out by the send-email job (D62); null when there is nothing to tell.
+   */
+  changes: WebsiteReadChanges | null;
+  /** The emails' switches (MAIL_SETTINGS). */
   settings: MailSettings;
-  /** The mail memory: the website as at the last Schedule changes is kept here. */
-  memory: MailMemory;
 }
 
 /**
  * Everything due after an Update schedule copy (D51), each email on its own: one that fails
  * is named and the others still go (AN-9). Returns the failures.
  */
-export async function afterCopy(ctx: SendContext, copy: AfterCopy): Promise<string[]> {
+export async function afterCopy(
+  ctx: SendContext,
+  copy: AfterCopy,
+  memory: MailMemory,
+): Promise<string[]> {
   const failures: string[] = [];
   const step = async (name: string, run: () => Promise<void>) => {
     try {
@@ -329,14 +331,10 @@ export async function afterCopy(ctx: SendContext, copy: AfterCopy): Promise<stri
       failures.push(`${name}: ${error instanceof Error ? error.message : String(error)}`);
     }
   };
-  const file = (name: string) => {
-    const f = path.join(copy.dir, name);
-    return existsSync(f) ? f : null;
-  };
-  const { settings } = copy;
+  const { settings, findings, changes } = copy;
 
   if (copy.result === "failed") {
-    const problem = file("problem.json");
+    const { problem } = findings;
     if (problem) await step("Problem", () => sendProblem(ctx, problem));
     return failures;
   }
@@ -344,29 +342,28 @@ export async function afterCopy(ctx: SendContext, copy: AfterCopy): Promise<stri
   await step("Works again", () => sendWorking(ctx));
   // Once a day, with the first good copy from 4 AM: every website change since the last one
   // (D62). Then this read of all the website's events is what the next one compares with.
-  const website = file("website.json");
+  const { website } = findings;
   if (website && scheduleChangesDue(ctx.now, ctx.state.changesDue)) {
-    const changes = file("changes.json");
     const before = failures.length;
     if (settings.scheduleChanges && changes)
       await step("Schedule changes", () => sendScheduleChanges(ctx, changes));
     // A failed send keeps the earlier copy, so the next good copy that day tries again.
     if (failures.length === before) {
-      copy.memory.websiteAtLastChangesEmail = (await readFile(website, "utf8")) as WebsiteRecord;
+      memory.websiteAtLastChangesEmail = website;
       ctx.state.changesDue = ctx.now.toISOString();
     }
   }
-  const duplicates = file("duplicates.json");
+  const { duplicates } = findings;
   if (settings.duplicates && duplicates)
     await step("Duplicate events", () => sendDuplicates(ctx, duplicates));
   for (const program of ctx.site.programs) {
-    const memory = programState(ctx.state, program.id);
-    if (settings.programs && programDatesDue(ctx.now, memory.lastSent))
+    const sent = programState(ctx.state, program.id);
+    if (settings.programs && programDatesDue(ctx.now, sent.lastSent))
       await step(`${program.name} dates`, () => sendProgramDates(ctx, program, { auto: true }));
     if (settings.reminders)
       await step(`${program.name} reminders`, async () => {
         const { noClass } = await programNow(ctx, program);
-        for (const gap of remindersDue(noClass, memory.reminders, ctx.now))
+        for (const gap of remindersDue(noClass, sent.reminders, ctx.now))
           await sendNoClass(ctx, program, gap);
       });
   }

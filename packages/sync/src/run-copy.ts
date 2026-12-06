@@ -19,7 +19,7 @@ import {
 import { ROOT } from "./config.ts";
 import { copyWebsite, deliveryLine, failureSummary } from "./copy-website.ts";
 import { FeedError, fetchFeed } from "./fetch-feed.ts";
-import { duplicatesFound } from "./mail-inputs.ts";
+import { duplicatesFound } from "./duplicates-found.ts";
 import { PublishedSiteError, type PublishedSiteReader } from "./published-site-reader.ts";
 
 /** Where the copy reads the website's events. */

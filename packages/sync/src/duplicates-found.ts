@@ -1,18 +1,4 @@
-import {
-  findDuplicates,
-  type DuplicatesFile,
-  type SnapshotV2,
-  type WebsiteReadChanges,
-} from "@kmcdc/domain";
-
-/**
- * `mail/changes.json`: the Schedule changes email (AN-1, AN-2, D62). Written by the
- * send-email job, which makes the comparison; the copy only keeps the website as it read it.
- * Goes once the mailer runs in the send-email job (ADR 0020, #28).
- */
-export interface ChangesFile {
-  changes: WebsiteReadChanges;
-}
+import { findDuplicates, type DuplicatesFile, type SnapshotV2 } from "@kmcdc/domain";
 
 /**
  * The Duplicate events a copy that passed its checks found (AN-13, D51): whenever the

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import {
@@ -7,6 +7,9 @@ import {
   SiteSettings,
   SnapshotV2,
   SnapshotV2Event,
+  type CopyFindings,
+  type WebsiteReadChanges,
+  type WebsiteRecord,
 } from "@kmcdc/domain";
 import dupFixture from "@kmcdc/domain/fixtures/duplicates-2026-10-16.json" with { type: "json" };
 import fixture from "@kmcdc/domain/fixtures/schedule-2026-10-17.json" with { type: "json" };
@@ -20,6 +23,7 @@ import {
   sendEvents,
   sendNextReminders,
   sendProgramDates,
+  type AfterCopy,
   type SendContext,
 } from "./send.ts";
 
@@ -31,7 +35,9 @@ const settings = SiteSettings.parse(site);
 const ALL_ON = parseMailSettings(undefined).settings;
 let dir: string;
 let outbox: string;
-let copyDir: string;
+/** What the copy found, and the Schedule changes the job worked out, for `copy()`. */
+let findings: CopyFindings;
+let changes: WebsiteReadChanges | null;
 /** The mail memory afterCopy keeps the website in. */
 let memory: MailMemory;
 
@@ -39,7 +45,8 @@ beforeEach(async () => {
   memory = { state: MailState.parse({}), websiteAtLastChangesEmail: null };
   dir = await mkdtemp(path.join(tmpdir(), "send-"));
   outbox = path.join(dir, "outbox");
-  copyDir = path.join(dir, "mail");
+  findings = { problem: null, website: null, duplicates: null };
+  changes = null;
   await writeFile(path.join(dir, ".keep"), "");
 });
 afterAll(async () => {
@@ -84,107 +91,102 @@ async function sent(): Promise<string[]> {
   return subjects.sort();
 }
 
-async function withDuplicates(events: SnapshotV2Event[]) {
-  const { mkdir } = await import("node:fs/promises");
-  await mkdir(copyDir, { recursive: true });
-  await writeFile(
-    path.join(copyDir, "duplicates.json"),
-    JSON.stringify({
-      duplicates: findDuplicates(events),
-      site: schedule.site,
-      copiedAt: "2026-10-17T08:07:30Z",
-    }),
-  );
+function withDuplicates(events: SnapshotV2Event[]) {
+  findings.duplicates = {
+    duplicates: findDuplicates(events),
+    site: schedule.site,
+    copiedAt: "2026-10-17T08:07:30Z",
+  };
 }
 
-const copy = (result: "same" | "changed" | "failed", extra: { published?: boolean } = {}) => ({
-  dir: copyDir,
+const copy = (
+  result: "same" | "changed" | "failed",
+  extra: { published?: boolean } = {},
+): AfterCopy => ({
   result,
   published: extra.published ?? false,
+  findings,
+  changes,
   settings: ALL_ON,
-  memory,
 });
 
-/** What a copy that passed its checks leaves: the website as read, and its changes if any. */
-async function withWebsite(website: string, changed: boolean) {
-  await mkdir(copyDir, { recursive: true });
-  await writeFile(path.join(copyDir, "website.json"), website);
-  const changesFile = path.join(copyDir, "changes.json");
+/** afterCopy with this test's memory. */
+const after = (ctx: SendContext, c: AfterCopy) => afterCopy(ctx, c, memory);
+
+/** What a copy that passed its checks finds: the website as read; and the changes, if any. */
+function withWebsite(website: string, changed: boolean) {
+  findings.website = website as WebsiteRecord;
   if (!changed) {
-    await rm(changesFile, { force: true });
+    changes = null;
     return;
   }
-  await writeFile(
-    changesFile,
-    JSON.stringify({
-      changes: {
-        readAt: "2026-10-17T08:07:30Z",
-        moved: [],
-        added: [
-          {
-            id: "e1",
-            title: "Monday Meditation Class",
-            start: "2026-10-19T23:00:00.000Z",
-            end: "2026-10-20T00:00:00.000Z",
-            allDay: false,
-            place: "Kadampa Meditation Center DC",
-            page: "https://www.example.org/event-details/monday-meditation-class",
-          },
-        ],
-        cancelled: [],
-        removed: [],
-        edited: [],
+  changes = {
+    readAt: "2026-10-17T08:07:30Z",
+    moved: [],
+    added: [
+      {
+        id: "e1",
+        title: "Monday Meditation Class",
+        start: "2026-10-19T23:00:00.000Z",
+        end: "2026-10-20T00:00:00.000Z",
+        allDay: false,
+        place: "Kadampa Meditation Center DC",
+        page: "https://www.example.org/event-details/monday-meditation-class",
       },
-    }),
-  );
+    ],
+    cancelled: [],
+    removed: [],
+    edited: [],
+  };
 }
 const kept = () => memory.websiteAtLastChangesEmail;
 
 test("Schedule changes once a day, from the 4:07 AM copy, then the website is kept (AN-1, D62)", async () => {
   const state = MailState.parse({});
-  await withWebsite('{"v":"3am"}', true);
-  await afterCopy(context("2026-10-17T07:30:00Z", state), copy("changed")); // 3:30 AM Sync now
+  withWebsite('{"v":"3am"}', true);
+  await after(context("2026-10-17T07:30:00Z", state), copy("changed")); // 3:30 AM Sync now
   expect(await sent()).toEqual([]);
   expect(kept()).toBeNull();
 
-  await withWebsite('{"v":"4am"}', true);
-  await afterCopy(context("2026-10-17T08:07:30Z", state), copy("same")); // 4:07 AM, unpublished too
+  withWebsite('{"v":"4am"}', true);
+  await after(context("2026-10-17T08:07:30Z", state), copy("same")); // 4:07 AM, unpublished too
   expect(await sent()).toEqual(["Schedule Changes: 1 New"]);
   expect(kept()).toBe('{"v":"4am"}');
   expect(state.changesDue).toBe("2026-10-17T08:07:30.000Z");
 
-  await withWebsite('{"v":"4pm"}', true);
-  await afterCopy(context("2026-10-17T20:07:30Z", state), copy("changed")); // 4:07 PM
+  withWebsite('{"v":"4pm"}', true);
+  await after(context("2026-10-17T20:07:30Z", state), copy("changed")); // 4:07 PM
   expect(await sent()).toEqual([]);
   expect(kept()).toBe('{"v":"4am"}');
 
-  await withWebsite('{"v":"next day"}', false);
-  await afterCopy(context("2026-10-18T08:07:30Z", state), copy("same")); // nothing changed
+  withWebsite('{"v":"next day"}', false);
+  await after(context("2026-10-18T08:07:30Z", state), copy("same")); // nothing changed
   expect(await sent()).toEqual([]);
   expect(kept()).toBe('{"v":"next day"}');
 });
 
 test("Schedule changes: a failed 4:07 AM copy leaves it to the next good copy that day", async () => {
   const state = MailState.parse({});
-  await rm(copyDir, { recursive: true, force: true });
-  await afterCopy(context("2026-10-17T08:07:30Z", state), copy("failed"));
+  findings = { problem: null, website: null, duplicates: null };
+  changes = null;
+  await after(context("2026-10-17T08:07:30Z", state), copy("failed"));
   expect(state.changesDue).toBeNull();
-  await withWebsite('{"v":"4pm"}', true);
-  await afterCopy(context("2026-10-17T20:07:30Z", state), copy("changed"));
+  withWebsite('{"v":"4pm"}', true);
+  await after(context("2026-10-17T20:07:30Z", state), copy("changed"));
   expect(await sent()).toEqual(["Schedule Changes: 1 New"]);
   expect(kept()).toBe('{"v":"4pm"}');
 });
 
 test("a Saturday copy sends nothing new, and remembers when it copied (AN-14)", async () => {
   const ctx = context("2026-10-17T08:07:30Z");
-  expect(await afterCopy(ctx, copy("same"))).toEqual([]);
+  expect(await after(ctx, copy("same"))).toEqual([]);
   expect(await sent()).toEqual([]);
   expect(ctx.state.copiedAt).toBe("2026-10-17T08:07:30.000Z");
 });
 
 test("a failed copy isn't remembered as a copy", async () => {
   const ctx = context("2026-10-17T08:07:30Z");
-  await afterCopy(ctx, copy("failed"));
+  await after(ctx, copy("failed"));
   expect(ctx.state.copiedAt).toBeNull();
 });
 
@@ -211,51 +213,51 @@ test("KMC DC Events on request goes at once, whatever the day, and isn't remembe
 });
 
 test("Duplicate events when the copy found any (AN-13)", async () => {
-  await withDuplicates(dupFixture.events.map((e) => SnapshotV2Event.parse(e)));
-  await afterCopy(context("2026-10-17T08:07:30Z"), copy("same"));
+  withDuplicates(dupFixture.events.map((e) => SnapshotV2Event.parse(e)));
+  await after(context("2026-10-17T08:07:30Z"), copy("same"));
   expect(await sent()).toEqual(["Duplicate Events: 2 Listed Twice, 1 Overlap"]);
 });
 
 test("Monday from 4 AM: each program's dates, once (D51)", async () => {
   const state = MailState.parse({});
-  await afterCopy(context("2026-10-19T07:30:00Z", state), copy("same")); // 3:30 AM Sync now
+  await after(context("2026-10-19T07:30:00Z", state), copy("same")); // 3:30 AM Sync now
   expect(await sent()).toEqual([]);
-  await afterCopy(context("2026-10-19T08:07:30Z", state), copy("same"));
+  await after(context("2026-10-19T08:07:30Z", state), copy("same"));
   expect(await sent()).toEqual([
     "FP Dates: Oct 25, 2026 – Feb 28, 2027",
     "TTP Dates: Oct 20, 2026 – Feb 28, 2027",
   ]);
   expect(state.programs.fp?.lastSent).toBe("2026-10-19T08:07:30.000Z");
-  await afterCopy(context("2026-10-19T20:07:30Z", state), copy("same"));
+  await after(context("2026-10-19T20:07:30Z", state), copy("same"));
   expect(await sent()).toEqual([]);
 });
 
 test("if the Monday 4 AM copy failed, the 4 PM one sends the dates", async () => {
   const state = MailState.parse({});
-  await afterCopy(context("2026-10-19T08:07:30Z", state), copy("failed"));
+  await after(context("2026-10-19T08:07:30Z", state), copy("failed"));
   expect(await sent()).toEqual([]);
-  await afterCopy(context("2026-10-19T20:07:30Z", state), copy("same"));
+  await after(context("2026-10-19T20:07:30Z", state), copy("same"));
   expect(await sent()).toContain("FP Dates: Oct 25, 2026 – Feb 28, 2027");
 });
 
 test("No class reminder 2 days before, from 4 AM, once", async () => {
   const state = MailState.parse({});
-  await afterCopy(context("2026-11-27T09:07:30Z", state), copy("same")); // Fri 4:07 AM
+  await after(context("2026-11-27T09:07:30Z", state), copy("same")); // Fri 4:07 AM
   expect((await sent()).filter((s) => s.includes("No Class"))).toEqual([
     "Foundation Program: No Class on Sunday, Nov 29, 2026",
   ]);
   expect(state.programs.fp?.reminders).toEqual(["2026-11-29"]);
-  await afterCopy(context("2026-11-27T21:07:30Z", state), copy("same"));
+  await after(context("2026-11-27T21:07:30Z", state), copy("same"));
   expect((await sent()).filter((s) => s.includes("No Class"))).toEqual([]);
 });
 
 test("a reminder for a class day before the schedule's first session, from the remembered sessions", async () => {
   const state = MailState.parse({});
-  await afterCopy(context("2026-10-19T08:07:30Z", state), copy("same")); // Monday's dates
+  await after(context("2026-10-19T08:07:30Z", state), copy("same")); // Monday's dates
   await sent();
   // By Fri 23 Oct the schedule has dropped Tuesday 20 Oct's session.
   const later = { ...schedule, events: schedule.events.filter((e) => e.start >= "2026-10-23") };
-  await afterCopy(
+  await after(
     context("2026-10-23T08:07:30Z", state, { schedule: () => Promise.resolve(later) }),
     copy("same"),
   );
@@ -266,18 +268,13 @@ test("a reminder for a class day before the schedule's first session, from the r
 });
 
 test("a failed copy sends only Problem; a switched-off email doesn't go", async () => {
-  const { mkdir } = await import("node:fs/promises");
-  await mkdir(copyDir, { recursive: true });
-  await writeFile(
-    path.join(copyDir, "problem.json"),
-    JSON.stringify({
-      problem: "Unreadable: Could not reach the feed: fetch failed",
-      failedAt: "2026-10-17T08:07:40Z",
-    }),
-  );
-  await afterCopy(context("2026-10-19T08:07:30Z"), copy("failed"));
+  findings.problem = {
+    problem: "Unreadable: Could not reach the feed: fetch failed",
+    failedAt: "2026-10-17T08:07:40Z",
+  };
+  await after(context("2026-10-19T08:07:30Z"), copy("failed"));
   expect(await sent()).toEqual(["Schedule Copy Failed: Couldn't Read the Website"]);
-  await afterCopy(context("2026-10-19T08:07:30Z"), {
+  await after(context("2026-10-19T08:07:30Z"), {
     ...copy("same"),
     settings: { ...ALL_ON, programs: false },
   });
@@ -286,7 +283,7 @@ test("a failed copy sends only Problem; a switched-off email doesn't go", async 
 
 test("one email failing doesn't stop the others; each is named (AN-9)", async () => {
   const ctx = context("2026-10-19T08:07:30Z", MailState.parse({}), { env: { MAIL_ENV: "dev" } });
-  const failures = await afterCopy(ctx, copy("same"));
+  const failures = await after(ctx, copy("same"));
   expect(failures.map((f) => f.split(":")[0])).toEqual([
     "Foundation Program dates",
     "Teacher Training Program dates",
@@ -312,6 +309,6 @@ test("on request: each program's next reminder, which then counts as sent", asyn
     "Foundation Program: No Class on Sunday, Nov 29, 2026",
     "Teacher Training Program: Offering to the Spiritual Guide Instead of Class on Sunday, Oct 25, 2026",
   ]);
-  await afterCopy(context("2026-10-23T08:07:30Z", state), copy("same")); // Fri before Oct 25
+  await after(context("2026-10-23T08:07:30Z", state), copy("same")); // Fri before Oct 25
   expect((await sent()).filter((s) => s.includes("Class on"))).toEqual([]);
 });

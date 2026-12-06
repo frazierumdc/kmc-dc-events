@@ -1,10 +1,14 @@
-import { mkdtemp, readFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import path from "node:path";
-import { websiteRecord, type CopyFindings, type FeedEnvelope, type Notice } from "@kmcdc/domain";
+import {
+  SEND_EMAIL,
+  websiteRecord,
+  type CopyFindings,
+  type FeedEnvelope,
+  type Notice,
+} from "@kmcdc/domain";
+import { inMemoryMailMemory, type AfterCopy } from "@kmcdc/mailer";
 import { expect, test } from "vitest";
 import fixtures from "@kmcdc/sync/fixtures/wix-events.json" with { type: "json" };
-import { HandOver, writeMailFiles } from "./hand-over.ts";
+import { HandOver } from "./hand-over.ts";
 import { scheduleChanges, sendEmail, type SendEmailSteps } from "./send-email.ts";
 import { updateSchedule, type CopyResult, type UpdateScheduleSteps } from "./update-schedule.ts";
 
@@ -189,28 +193,36 @@ const found = (list: unknown[] = events): CopyFindings => ({
 
 test("Schedule changes: none before a read is kept, none for the same website", () => {
   expect(scheduleChanges(found().website, null)).toBeNull();
-  expect(scheduleChanges(found().website, JSON.stringify(feed()))).toBeNull();
-  expect(scheduleChanges(null, JSON.stringify(feed()))).toBeNull();
+  expect(scheduleChanges(found().website, websiteRecord(feed()))).toBeNull();
+  expect(scheduleChanges(null, websiteRecord(feed()))).toBeNull();
 });
 
 test("Schedule changes: worked out here, from the website now and the read kept (D62)", () => {
-  const earlier = JSON.stringify(feed(events.slice(1)));
+  const earlier = websiteRecord(feed(events.slice(1)));
   const changes = scheduleChanges(found().website, earlier);
-  expect(changes?.changes.added).toHaveLength(1);
-  expect(changes?.changes.readAt).toBe("2026-10-09T14:58:00Z");
+  expect(changes?.added).toHaveLength(1);
+  expect(changes?.readAt).toBe("2026-10-09T14:58:00Z");
 });
 
 function mailSteps(handOver: unknown, earlier: string | null = null) {
-  const seen: { files?: Record<string, string>; args?: string[]; read?: string } = {};
+  const seen: { copy?: Omit<AfterCopy, "settings">; args?: string[]; read?: string } = {};
+  const memory = inMemoryMailMemory(
+    earlier === null
+      ? {}
+      : { [SEND_EMAIL.websiteAtLastChangesEmail]: { text: earlier, generation: "1" } },
+  );
+  let failures: string[] = [];
   const fake: SendEmailSteps = {
     readHandOver: (run) => {
       seen.read = run;
       return Promise.resolve(handOver === null ? null : JSON.stringify(handOver));
     },
-    earlierWebsite: () => Promise.resolve(earlier),
-    writeFiles: (files) => {
-      seen.files = files;
-      return Promise.resolve("/work/mail");
+    memory,
+    afterCopy: (copy, mem) => {
+      seen.copy = copy;
+      // What the mailer's afterCopy does with the website after a Schedule changes email.
+      if (copy.changes) mem.websiteAtLastChangesEmail = copy.findings.website;
+      return Promise.resolve(failures);
     },
     mail: (args) => {
       seen.args = args;
@@ -218,27 +230,28 @@ function mailSteps(handOver: unknown, earlier: string | null = null) {
     },
     log: () => undefined,
   };
-  return { fake, seen };
+  return {
+    fake,
+    seen,
+    memory,
+    failWith: (f: string[]) => {
+      failures = f;
+    },
+  };
 }
 
-test("after a copy: the mailer gets the copy's findings and this job's Schedule changes", async () => {
+test("after a copy: afterCopy gets the copy's findings and this job's Schedule changes", async () => {
   const handOver: HandOver = { result: "changed", published: true, trigger: "", findings: found() };
   const m = mailSteps(handOver, JSON.stringify(feed(events.slice(1))));
   expect(await sendEmail(m.fake, { run: "update-schedule-xyz" })).toBe(0);
   expect(m.seen.read).toBe("update-schedule-xyz");
-  expect(m.seen.args).toEqual([
-    "after-copy",
-    "--findings",
-    "/work/mail/findings.json",
-    "--changes",
-    "/work/mail/changes.json",
-    "--result",
-    "changed",
-    "--published",
-  ]);
-  expect(Object.keys(m.seen.files ?? {})).toEqual(["findings.json", "changes.json"]);
-  expect(m.seen.files?.["findings.json"]).toBe(`${JSON.stringify(found())}\n`);
-  expect(m.seen.files?.["changes.json"]).toContain('"added"');
+  expect(m.seen.args).toBeUndefined();
+  expect(m.seen.copy?.result).toBe("changed");
+  expect(m.seen.copy?.published).toBe(true);
+  expect(m.seen.copy?.findings).toEqual(found());
+  expect(m.seen.copy?.changes?.added).toHaveLength(1);
+  // The memory is kept after the run: the website the Schedule changes were told from.
+  expect(m.memory.files[SEND_EMAIL.websiteAtLastChangesEmail]?.text).toBe(found().website);
 });
 
 test("after a failed copy: the Problem as found, no Schedule changes", async () => {
@@ -251,15 +264,14 @@ test("after a failed copy: the Problem as found, no Schedule changes", async () 
     { result: "failed", published: false, trigger: "wix", findings },
     JSON.stringify(feed()),
   );
-  await sendEmail(m.fake, { run: "r" });
-  expect(m.seen.args).toEqual([
-    "after-copy",
-    "--findings",
-    "/work/mail/findings.json",
-    "--result",
-    "failed",
-  ]);
-  expect(m.seen.files).toEqual({ "findings.json": `${JSON.stringify(findings)}\n` });
+  expect(await sendEmail(m.fake, { run: "r" })).toBe(0);
+  expect(m.seen.copy).toEqual({ result: "failed", published: false, findings, changes: null });
+});
+
+test("after a copy, an email that failed fails the run", async () => {
+  const m = mailSteps({ result: "same", published: false, trigger: "", findings: found() });
+  m.failWith(["Duplicate events: refused"]);
+  expect(await sendEmail(m.fake, { run: "r" })).toBe(1);
 });
 
 test("an old-shaped hand-over (before ADR 0020): the run fails, naming it, and sends nothing", async () => {
@@ -273,8 +285,7 @@ test("an old-shaped hand-over (before ADR 0020): the run fails, naming it, and s
   await expect(sendEmail(m.fake, { run: "update-schedule-old" })).rejects.toThrow(
     "The hand-over of update-schedule-old has the old shape",
   );
-  expect(m.seen.files).toBeUndefined();
-  expect(m.seen.args).toBeUndefined();
+  expect(m.seen.copy).toBeUndefined();
 });
 
 test("a hand-over of another shape fails the run, saying what is wrong, and sends nothing", async () => {
@@ -313,11 +324,4 @@ test("a run with no hand-over, or nothing asked, fails and sends nothing", async
   await expect(sendEmail(m.fake, { run: "missing" })).rejects.toThrow("No hand-over");
   await expect(sendEmail(m.fake, {})).rejects.toThrow("Nothing asked");
   expect(m.seen.args).toBeUndefined();
-});
-
-test("the mailer's files go to a folder by name; a path is refused", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "hand-over-"));
-  expect(await writeMailFiles(dir, { "findings.json": "{}", "changes.json": "c" })).toBe(dir);
-  expect(await readFile(path.join(dir, "changes.json"), "utf8")).toBe("c");
-  await expect(writeMailFiles(dir, { "../escape.json": "x" })).rejects.toThrow("Not a file name");
 });

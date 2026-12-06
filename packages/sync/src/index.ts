@@ -5,7 +5,7 @@ export { readSyncSettings, type SyncSettings } from "./config.ts";
 export * from "./copy-website.ts";
 export * from "./deployment.ts";
 export * from "./fetch-feed.ts";
-export * from "./mail-inputs.ts";
+export * from "./duplicates-found.ts";
 export * from "./published-site-reader.ts";
 export * from "./rich-text.ts";
 export * from "./run-copy.ts";

@@ -43,7 +43,7 @@ A setting that only one step uses is still checked when that step reads it, not 
 | `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` | mailer | The sending account's sign-in (secrets) |
 | `SCHEDULE_CHANGES_EMAILS`, `DUPLICATE_EVENTS_EMAILS`, `EVENTS_EMAILS`, `ADMIN_EMAILS`, `FP_EMAILS`, `TTP_EMAILS`, `DEV_EMAILS` | mailer | Each email's recipient list (secrets) |
 | `MAIL_SETTINGS` | mailer | JSON switches for the emails |
-| `MAIL_STATE_FILE`, `MAIL_STATE_BUCKET`, `MAIL_OUTBOX` | mailer | Where the mail memory and the fake outbox are kept |
+| `MAIL_STATE_FILE`, `MAIL_STATE_BUCKET`, `MAIL_OUTBOX` | `pnpm mail` (`MAIL_OUTBOX` also the send-email job) | Where the mail memory and the fake outbox are kept. The send-email job keeps the memory in its stage's bucket (`STATE_BUCKET`) and reads neither `MAIL_STATE_*` setting after a copy (ADR 0020) |
 
 A stage's settings are its two jobs' own environment variables in Cloud Run, written when `scripts/setup-update-job.sh` makes each job (from values given in the script's own environment) and changed there afterwards (Cloud Run → Jobs → the job → Edit): on `update-schedule`, `PUBLIC_BASE_URL`, `PUBLISHED_URL` and, when it isn't the code's own, `WIX_FEED_URL`; on `send-email`, `MAIL_ENV`, `MAIL_FROM`, `MAIL_SETTINGS` and the `PUBLISHED_URL` the emails read. Its sign-in and recipient lists are in the project's Secret Manager. None of them is in a GitHub environment (D57, D61), and `pnpm mail:authorize <project-id>` reads `MAIL_FROM` from the job.
 
@@ -51,7 +51,7 @@ A stage's settings are its two jobs' own environment variables in Cloud Run, wri
 |---|---|---|
 | `PROJECT`, `REGION` | `packages/mailer/src/cli-settings.ts` | The job's own (below): with them the emails link to the Update schedule job's page in the Cloud console; without them, to the console's list of jobs |
 | `RUN_URL` | `packages/mailer/src/cli-settings.ts` | Optional: the address of the run's own log, for the Schedule changes email |
-| `JOB`, `PROJECT`, `REGION`, `STATE_BUCKET`, `HOSTING_SITE`, `SEND_EMAIL_JOB`, `TRIGGER`, `RUN`, `EMAIL`, `TO`, `SCHEDULED`, `SINCE`, `JOB_WORK_DIR` | `apps/job/src/config.ts` | The container job's settings, set by its deploy |
+| `JOB`, `PROJECT`, `REGION`, `STATE_BUCKET`, `HOSTING_SITE`, `SEND_EMAIL_JOB`, `TRIGGER`, `RUN`, `EMAIL`, `TO`, `SCHEDULED`, `SINCE` | `apps/job/src/config.ts` | The container job's settings, set by its deploy |
 | `STAGE` | `apps/functions/src/options.ts` | Function parameter written by the functions deploy workflow: `dev`, `test` or `prod`, named in the check's log lines |
 | `WIX_FEED_TOKEN`, `WIX_SIGNAL_SECRET` | `apps/functions/src/options.ts` | Function secrets, read from the project's secret store |
 
