@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, expect, test } from "vitest";
 import fixtures from "@kmcdc/sync/fixtures/wix-events.json" with { type: "json" };
+import { CopyFindings } from "@kmcdc/domain";
 import { ROOT } from "./feed-token.ts";
 
 // `pnpm copy` as the Update schedule workflow runs it (EV-8, EV-9): a saved feed in, the
@@ -20,6 +21,10 @@ beforeAll(async () => {
 afterAll(async () => {
   await rm(dir, { recursive: true, force: true });
 });
+
+/** `<out>/mail/findings.json`, read. */
+const findings = async (out: string) =>
+  CopyFindings.parse(JSON.parse(await readFile(path.join(out, "mail/findings.json"), "utf8")));
 
 async function feedFile(name: string, changes: Record<string, unknown> = {}) {
   const events = Object.values(fixtures);
@@ -91,7 +96,7 @@ test("the same as the published schedule: exit 0, nothing to publish", async () 
     expect(await copy(await feedFile("feed.json"), url, out)).toBe(0);
     expect(await readdir(out)).toEqual(["mail", "summary.md"]);
     // Nothing changed, so no Schedule changes email.
-    expect(await readdir(path.join(out, "mail"))).not.toContain("changes.json");
+    expect(await readdir(path.join(out, "mail"))).toEqual(["findings.json"]);
   } finally {
     server.close();
   }
@@ -108,13 +113,11 @@ test("an unreadable or malformed feed: exit 1, nothing to publish, the app keeps
     const out = path.join(dir, problem);
     expect(await copy(from, "none", out)).toBe(1);
     expect(await readdir(out)).toEqual(["mail", "summary.md"]);
-    // The Problem email's input: the reason, and no schedule published before.
-    const mail = JSON.parse(await readFile(path.join(out, "mail/problem.json"), "utf8")) as {
-      problem: string;
-      lastPublishedAt: string | null;
-    };
-    expect(mail.problem).toMatch(new RegExp(`^${problem}: `));
-    expect(mail.lastPublishedAt).toBeNull();
+    // The Problem: the reason, and no schedule published before.
+    const found = await findings(out);
+    expect(found.problem?.problem).toMatch(new RegExp(`^${problem}: `));
+    expect(found.problem?.lastPublishedAt).toBeNull();
+    expect(found).toMatchObject({ website: null, duplicates: null });
     const summary = await readFile(path.join(out, "summary.md"), "utf8");
     expect(summary).toContain(problem);
     expect(summary).toContain("The app keeps the last published schedule.");
@@ -125,8 +128,14 @@ test("every good copy keeps the website as it read it, and never the comparison 
   const out = path.join(dir, "kept");
   expect(await copy(await feedFile("feed.json"), "none", out)).toBe(10);
   // The send-email job compares this read with the one kept at the last Schedule changes email.
-  expect(existsSync(path.join(out, "mail/website.json"))).toBe(true);
-  expect(existsSync(path.join(out, "mail/changes.json"))).toBe(false);
+  expect(await readdir(path.join(out, "mail"))).toEqual(["findings.json"]);
+  const found = await findings(out);
+  expect(found.problem).toBeNull();
+  expect(found.website).toBe(
+    await readFile(path.join(dir, "feed.json"), "utf8").then(
+      (t) => `${JSON.stringify(JSON.parse(t))}\n`,
+    ),
+  );
 });
 
 // Only where the repository has no .env (CI, and the Mac since D61): the CLI would read

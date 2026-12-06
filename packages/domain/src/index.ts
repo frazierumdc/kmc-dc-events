@@ -1,5 +1,6 @@
 // Contract: the Wix feed, website events, schedule files, what changed between two
 // schedules, and time. Pure, no I/O (C-1, C-4).
+export * from "./copy-findings.ts";
 export * from "./duplicates.ts";
 export * from "./event-text.ts";
 export * from "./feed.ts";

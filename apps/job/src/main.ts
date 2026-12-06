@@ -143,14 +143,10 @@ async function main(): Promise<number> {
         writeFiles: (files) => writeMailFiles(mailDir, files),
         mail: (args) =>
           timed("mail", () =>
-            run(
-              "packages/mailer/src/cli.ts",
-              args[0] === "after-copy" ? [...args, "--dir", mailDir] : args,
-              {
-                MAIL_STATE_BUCKET: need("STATE_BUCKET"),
-                MAIL_STATE_FILE: path.join(WORK, "mail-state/state.json"),
-              },
-            ),
+            run("packages/mailer/src/cli.ts", args, {
+              MAIL_STATE_BUCKET: need("STATE_BUCKET"),
+              MAIL_STATE_FILE: path.join(WORK, "mail-state/state.json"),
+            }),
           ),
         log,
       },

@@ -1,4 +1,4 @@
-import { SnapshotV2, type FeedEnvelope } from "@kmcdc/domain";
+import { SnapshotV2, type FeedEnvelope, type ProblemFile } from "@kmcdc/domain";
 import { describe, expect, test } from "vitest";
 import fixtures from "@kmcdc/sync/fixtures/wix-events.json" with { type: "json" };
 import { FeedError } from "./fetch-feed.ts";
@@ -8,7 +8,7 @@ import {
   PublishedSiteError,
   type PublishedSiteReader,
 } from "./published-site-reader.ts";
-import { crashProblem, runCopy, type FeedSource } from "./run-copy.ts";
+import { crashProblem, runCopy, type CopyOutcome, type FeedSource } from "./run-copy.ts";
 
 // One copy, as values (ADR 0019): a feed and the schedule on the site in, the outcome out.
 // copy-cli.test.ts checks that `pnpm copy` writes it.
@@ -63,7 +63,7 @@ describe("a copy that passes its checks", () => {
     );
     expect(outcome.notices).toEqual([]);
     // A saved feed stands in for the website's record.
-    expect(outcome.mail["website.json"]).toBe(`${JSON.stringify(feed)}\n`);
+    expect(outcome.findings.website).toBe(`${JSON.stringify(feed)}\n`);
     expect(outcome.summary).toContain("## Update schedule: published");
   });
 
@@ -71,7 +71,11 @@ describe("a copy that passes its checks", () => {
     const published = memoryPublishedSiteReader(await publishedFrom(envelope()));
     const outcome = await copy(saved(envelope()), published);
     expect(outcome).toMatchObject({ status: "same", feedFiles: null, notices: null });
-    expect(Object.keys(outcome.mail)).toEqual(["website.json"]);
+    expect(outcome.findings).toEqual({
+      problem: null,
+      website: expect.any(String) as unknown,
+      duplicates: null,
+    });
   });
 
   test("an event moved since the site's schedule: changed, with its notification", async () => {
@@ -93,8 +97,8 @@ describe("a copy that passes its checks", () => {
     twice.slug += "-copy";
     twice.eventPageUrl.path += "-copy";
     const outcome = await copy(saved(envelope([...events, twice])), noPublishedSiteReader);
-    const file = JSON.parse(outcome.mail["duplicates.json"] ?? "null") as { copiedAt: string };
-    expect(file.copiedAt).toBe(NOW.toISOString());
+    expect(outcome.findings.duplicates?.copiedAt).toBe(NOW.toISOString());
+    expect(outcome.findings.duplicates?.duplicates.duplicates).toHaveLength(1);
   });
 });
 
@@ -111,7 +115,7 @@ describe("the live feed", () => {
       live(() => Promise.resolve(record)),
       noPublishedSiteReader,
     );
-    expect(outcome.mail["website.json"]).toBe(`${JSON.stringify(record)}\n`);
+    expect(outcome.findings.website).toBe(`${JSON.stringify(record)}\n`);
   });
 
   test("a record that can't be read: said, and the copy goes on without it", async () => {
@@ -120,7 +124,7 @@ describe("the live feed", () => {
       noPublishedSiteReader,
     );
     expect(outcome.status).toBe("changed");
-    expect(outcome.mail["website.json"]).toBeUndefined();
+    expect(outcome.findings.website).toBeNull();
     expect(outcome.lines).toEqual([
       "Couldn't read all the website's events: no Schedule changes this time. timed out",
     ]);
@@ -133,17 +137,13 @@ describe("the live feed", () => {
     };
     const outcome = await copy(old, noPublishedSiteReader);
     expect(outcome.status).toBe("failed");
-    expect(problem(outcome.mail).problem).toMatch(/^Malformed: the source's answer is from /);
+    expect(problem(outcome).problem).toMatch(/^Malformed: the source's answer is from /);
   });
 });
 
-/** problem.json, read. */
-const problem = (mail: Record<string, string>) =>
-  JSON.parse(mail["problem.json"] ?? "null") as {
-    problem: string;
-    failedAt: string;
-    lastPublishedAt?: string | null;
-  };
+/** The Problem, as the send-email job reads it from the hand-over (JSON). */
+const problem = (outcome: CopyOutcome) =>
+  JSON.parse(JSON.stringify(outcome.findings.problem)) as ProblemFile;
 
 describe("a failed copy: nothing to publish, and the Problem email's input", () => {
   test("a feed that can't be read: Unreadable, and when the site's schedule was published", async () => {
@@ -153,9 +153,8 @@ describe("a failed copy: nothing to publish, and the Problem email's input", () 
     };
     const outcome = await copy(feed, memoryPublishedSiteReader(null, "2026-10-07T12:00:00Z"));
     expect(outcome).toMatchObject({ status: "failed", feedFiles: null, notices: null });
-    expect(Object.keys(outcome.mail)).toEqual(["problem.json"]);
-    expect(outcome.mail["problem.json"]).toMatch(/\n$/);
-    expect(problem(outcome.mail)).toEqual({
+    expect(outcome.findings).toMatchObject({ website: null, duplicates: null });
+    expect(problem(outcome)).toEqual({
       problem: "Unreadable: 401 from the feed",
       failedAt: NOW.toISOString(),
       lastPublishedAt: "2026-10-07T12:00:00Z",
@@ -170,11 +169,11 @@ describe("a failed copy: nothing to publish, and the Problem email's input", () 
       publishedAt: () => Promise.resolve(undefined),
     };
     const outcome = await copy(saved(envelope()), down);
-    expect(problem(outcome.mail)).toMatchObject({
+    expect(problem(outcome)).toMatchObject({
       problem: "Could not read the published schedule at x (503).",
     });
     // Unknown: absent, as the Problem email reads it.
-    expect(problem(outcome.mail)).not.toHaveProperty("lastPublishedAt");
+    expect(problem(outcome)).not.toHaveProperty("lastPublishedAt");
   });
 
   test("a check that fails: lastPublishedAt is the schedule's on the site", async () => {
@@ -183,7 +182,7 @@ describe("a failed copy: nothing to publish, and the Problem email's input", () 
       saved(envelope(events, { count: 99 })),
       memoryPublishedSiteReader(schedule),
     );
-    expect(problem(outcome.mail)).toEqual({
+    expect(problem(outcome)).toEqual({
       problem: "Malformed: the source says 99 events but sent 11.",
       failedAt: NOW.toISOString(),
       lastPublishedAt: schedule.publishedAt,
@@ -198,13 +197,13 @@ describe("a failed copy: nothing to publish, and the Problem email's input", () 
     };
     const outcome = await copy(broken, memoryPublishedSiteReader(null, "2026-10-07T12:00:00Z"));
     expect(outcome.status).toBe("failed");
-    expect(problem(outcome.mail)).toEqual({
+    expect(problem(outcome)).toEqual({
       problem:
         "The copy stopped because of an error in its code: Cannot read properties of undefined (reading 'start'). Nothing was published; the app keeps the last good schedule.",
       failedAt: NOW.toISOString(),
       lastPublishedAt: "2026-10-07T12:00:00Z",
     });
-    expect(problem(outcome.mail).problem).toBe(
+    expect(problem(outcome).problem).toBe(
       crashProblem("Cannot read properties of undefined (reading 'start')"),
     );
     expect(outcome.lines[0]).toMatch(/^TypeError: Cannot read properties/);

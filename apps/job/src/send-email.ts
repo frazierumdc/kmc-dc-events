@@ -3,19 +3,20 @@
 // Schedule changes itself, from all the website's events as the copy read them and its own
 // read kept at the last Schedule changes email (D62), so the copy never reads the mail memory.
 
-import { FeedEnvelope, hasReadChanges } from "@kmcdc/domain";
+import path from "node:path";
+import { FeedEnvelope, hasReadChanges, type WebsiteRecord } from "@kmcdc/domain";
 import { websiteReadChanges, type ChangesFile } from "@kmcdc/sync";
-import { HandOver } from "./hand-over.ts";
+import { parseHandOver } from "./hand-over.ts";
 
 /**
  * `changes.json` for the mailer, or null when there is nothing to tell: no read kept yet
  * (the first day), no read this time, or nothing changed on the website since the one kept.
  */
 export function scheduleChanges(
-  files: Record<string, string>,
+  record: WebsiteRecord | null,
   earlierWebsite: string | null,
 ): ChangesFile | null {
-  const website = parseFeed(files["website.json"]);
+  const website = parseFeed(record ?? undefined);
   if (!website) return null;
   const changes = websiteReadChanges(parseFeed(earlierWebsite ?? undefined), website);
   return changes && hasReadChanges(changes) ? { changes } : null;
@@ -32,8 +33,8 @@ export interface SendEmailSteps {
   readHandOver(run: string): Promise<string | null>;
   /** All the website's events as at the last Schedule changes email, from the mail memory; null before the first. */
   earlierWebsite(): Promise<string | null>;
-  /** Puts the copy's files where the mailer reads them. */
-  writeFiles(files: Record<string, string>): Promise<void>;
+  /** Puts these files, by name, where the mailer reads them; returns that folder. */
+  writeFiles(files: Record<string, string>): Promise<string>;
   /** Runs the mailer with these arguments; its exit code. */
   mail(args: string[]): Promise<number>;
   log(line: string): void;
@@ -54,20 +55,24 @@ export async function sendEmail(steps: SendEmailSteps, ask: SendEmailAsk): Promi
   if (ask.run) {
     const text = await steps.readHandOver(ask.run);
     if (text === null) throw new Error(`No hand-over for the run ${ask.run}`);
-    const handOver = HandOver.parse(JSON.parse(text));
-    const files = { ...handOver.files };
-    // A hand-over written before the copy stopped making its own changes.json may hold one:
-    // it is never used, the comparison is this job's.
-    delete files["changes.json"];
+    // An old-shaped hand-over throws here, before anything is sent (ADR 0020, decision 3).
+    const handOver = parseHandOver(ask.run, text);
     const changes =
-      handOver.result === "failed" ? null : scheduleChanges(files, await steps.earlierWebsite());
-    if (changes) files["changes.json"] = `${JSON.stringify(changes)}\n`;
-    await steps.writeFiles(files);
+      handOver.result === "failed"
+        ? null
+        : scheduleChanges(handOver.findings.website, await steps.earlierWebsite());
+    const dir = await steps.writeFiles({
+      "findings.json": `${JSON.stringify(handOver.findings)}\n`,
+      ...(changes ? { "changes.json": `${JSON.stringify(changes)}\n` } : {}),
+    });
     steps.log(
       `After the copy ${ask.run}: ${handOver.result}${handOver.published ? ", published" : ""}${changes ? ", with Schedule changes" : ""}`,
     );
     return steps.mail([
       "after-copy",
+      "--findings",
+      path.join(dir, "findings.json"),
+      ...(changes ? ["--changes", path.join(dir, "changes.json")] : []),
       "--result",
       handOver.result,
       ...(handOver.published ? ["--published"] : []),

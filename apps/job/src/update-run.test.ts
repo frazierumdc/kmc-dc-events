@@ -2,7 +2,7 @@ import path from "node:path";
 import { UPDATE_SCHEDULE } from "@kmcdc/domain";
 import { savedFeed, type FeedSource } from "@kmcdc/sync";
 import { describe, expect, test } from "vitest";
-import type { HandOver } from "./hand-over.ts";
+import { HandOver } from "./hand-over.ts";
 import { GOLDEN, NOW, savedSite, updateRun } from "./test-golden.ts";
 
 // Whole update-schedule runs (ADR 0019): the copy and the publish in this process, through
@@ -10,13 +10,8 @@ import { GOLDEN, NOW, savedSite, updateRun } from "./test-golden.ts";
 // fake Hosting.
 
 const feed = (name: string) => savedFeed(path.join(GOLDEN, "inputs", name));
-const handOver = (text: string | null) => JSON.parse(text ?? "null") as HandOver;
-const problem = (h: HandOver) =>
-  JSON.parse(h.files["problem.json"] ?? "null") as {
-    problem: string;
-    failedAt: string;
-    lastPublishedAt?: string | null;
-  };
+const handOver = (text: string | null) => HandOver.parse(JSON.parse(text ?? "null"));
+const problem = (h: HandOver) => h.findings.problem;
 
 describe("a whole run", () => {
   test("changed: published to Hosting, open apps told, handed over, send-email started", async () => {
@@ -59,7 +54,8 @@ describe("a whole run", () => {
     expect(run.hosting.released).toEqual([]);
     expect(run.told).toEqual([]);
     expect(run.sent).toEqual([]);
-    expect(Object.keys(handOver(run.handOver).files)).toEqual(["website.json"]);
+    expect(handOver(run.handOver).findings).toMatchObject({ problem: null, duplicates: null });
+    expect(handOver(run.handOver).findings.website).not.toBeNull();
   });
 
   test("a failed copy: nothing published, Problem handed over, send-email started", async () => {
@@ -77,7 +73,7 @@ describe("a whole run", () => {
     });
     expect(run.hosting.released).toEqual([]);
     const h = handOver(run.handOver);
-    expect(Object.keys(h.files)).toEqual(["problem.json"]);
+    expect(h.findings).toMatchObject({ website: null, duplicates: null });
     expect(problem(h)).toEqual({
       problem: "Malformed: the source says 99 events but sent 12.",
       failedAt: NOW,
