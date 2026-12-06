@@ -1,0 +1,29 @@
+{
+  "programs": {
+    "fp": {
+      "lastSent": "2026-10-12T12:00:00.000Z",
+      "lastSessions": [
+        {
+          "id": "75442f2d-3890-4515-a92a-d6043fbe0cb5",
+          "start": "2026-10-18T11:00:00-04:00",
+          "end": "2026-10-18T13:00:00-04:00"
+        }
+      ],
+      "reminders": []
+    },
+    "ttp": {
+      "lastSent": "2026-10-12T12:00:00.000Z",
+      "lastSessions": [],
+      "reminders": []
+    }
+  },
+  "scheduleChanges": {
+    "subject": "Schedule Changes: 1 Date or Time, 2 New",
+    "text": "3 changes in the website\n\nCopied on Thursday, October 8, 2026, at 8:00 AM.\n\n1. The Foundation Program, Sun, Oct 18, 2026, now starts at 12:00 PM (was 11:00 AM).\n   Kadampa Meditation Center DC\n   https://www.example.org/event-details/the-foundation-program-2026-10-18-12-00\n\n2. New: Tuesday Rest and Reflect, Tue, Oct 13, 2026, 6:00 – 6:30 PM.\n   Kadampa Meditation Center DC · this week\n   https://www.example.org/event-details/tuesday-rest-and-reflect-2026-10-13-18-00-copy\n\n3. New: Wishfulfilling Jewel with Tsog, Sun, Oct 18, 2026, 5:00 – 6:15 PM.\n   Kadampa Meditation Center DC\n   https://www.example.org/event-details/wishfulfilling-jewel-with-tsog-2026-10-18-17-00\n\nSomething wrong? Change it in Wix; the next update copies it to the app and sends another email.\n\n--\nYou get this because you're on the KMC DC management staff list.\n",
+    "html": "<div style=\"font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;font-size:14px;line-height:1.5;color:#1c1c1e;max-width:600px\">\n<h1 style=\"font-size:20px;line-height:1.25;margin:0 0 8px\">3 changes in the website</h1>\n<p style=\"margin:0 0 12px;\">Copied on Thursday, October 8, 2026, at 8:00 AM.</p>\n<table role=\"presentation\" width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" style=\"border-collapse:collapse\"><tr><td style=\"vertical-align:top;width:32px;padding:12px 0;border-bottom:1px solid #d9d9de;\"><span style=\"display:inline-block;width:22px;height:22px;line-height:22px;border-radius:11px;background:#7a1f2b;color:#fff;font-size:12px;font-weight:700;text-align:center\">1</span></td><td style=\"vertical-align:top;padding:12px 0;line-height:1.45;border-bottom:1px solid #d9d9de;\"><b>The Foundation Program</b>, Sun, Oct 18, 2026, now starts at <b>12:00 PM</b> (was 11:00 AM).<div style=\"margin-top:6px\"><span style=\"color:#6c6c70\">Kadampa Meditation Center DC</span></div><div style=\"margin-top:4px\"><a href=\"https://www.example.org/event-details/the-foundation-program-2026-10-18-12-00\" style=\"color:#7a1f2b;font-weight:600;text-decoration:underline;display:inline-block;padding:4px 0\">See it</a></div></td></tr><tr><td style=\"vertical-align:top;width:32px;padding:12px 0;border-bottom:1px solid #d9d9de;\"><span style=\"display:inline-block;width:22px;height:22px;line-height:22px;border-radius:11px;background:#7a1f2b;color:#fff;font-size:12px;font-weight:700;text-align:center\">2</span></td><td style=\"vertical-align:top;padding:12px 0;line-height:1.45;border-bottom:1px solid #d9d9de;\"><span style=\"display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border-radius:999px;padding:1px 8px;margin-right:4px;background:#e6f4ea;color:#2e7d32\">New</span><b>Tuesday Rest and Reflect</b>, Tue, Oct 13, 2026, 6:00 – 6:30 PM.<div style=\"margin-top:6px\"><span style=\"color:#6c6c70\">Kadampa Meditation Center DC · this week</span></div><div style=\"margin-top:4px\"><a href=\"https://www.example.org/event-details/tuesday-rest-and-reflect-2026-10-13-18-00-copy\" style=\"color:#7a1f2b;font-weight:600;text-decoration:underline;display:inline-block;padding:4px 0\">See it</a></div></td></tr><tr><td style=\"vertical-align:top;width:32px;padding:12px 0;\"><span style=\"display:inline-block;width:22px;height:22px;line-height:22px;border-radius:11px;background:#7a1f2b;color:#fff;font-size:12px;font-weight:700;text-align:center\">3</span></td><td style=\"vertical-align:top;padding:12px 0;line-height:1.45;\"><span style=\"display:inline-block;font-size:11px;font-weight:700;letter-spacing:.04em;text-transform:uppercase;border-radius:999px;padding:1px 8px;margin-right:4px;background:#e6f4ea;color:#2e7d32\">New</span><b>Wishfulfilling Jewel with Tsog</b>, Sun, Oct 18, 2026, 5:00 – 6:15 PM.<div style=\"margin-top:6px\"><span style=\"color:#6c6c70\">Kadampa Meditation Center DC</span></div><div style=\"margin-top:4px\"><a href=\"https://www.example.org/event-details/wishfulfilling-jewel-with-tsog-2026-10-18-17-00\" style=\"color:#7a1f2b;font-weight:600;text-decoration:underline;display:inline-block;padding:4px 0\">See it</a></div></td></tr></table>\n<p style=\"margin:0 0 12px;font-size:12px;margin-top:16px\"><span style=\"color:#6c6c70\">Something wrong? Change it in Wix; the next update copies it to the app and sends another email.</span></p>\n<div style=\"color:#6c6c70;font-size:12px;margin-top:18px;border-top:1px solid #d9d9de;padding-top:10px\">You get this because you're on the KMC DC management staff list.</div>\n</div>"
+  },
+  "changesDue": "2026-10-12T12:00:00.000Z",
+  "eventsSent": null,
+  "copiedAt": "2026-10-12T12:00:00.000Z",
+  "problem": null
+}

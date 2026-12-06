@@ -1,0 +1,25 @@
+{
+  "programs": {
+    "fp": {
+      "lastSent": "2026-10-12T12:00:00.000Z",
+      "lastSessions": [
+        {
+          "id": "75442f2d-3890-4515-a92a-d6043fbe0cb5",
+          "start": "2026-10-18T11:00:00-04:00",
+          "end": "2026-10-18T13:00:00-04:00"
+        }
+      ],
+      "reminders": []
+    },
+    "ttp": {
+      "lastSent": "2026-10-12T12:00:00.000Z",
+      "lastSessions": [],
+      "reminders": []
+    }
+  },
+  "scheduleChanges": null,
+  "changesDue": "2026-10-12T12:00:00.000Z",
+  "eventsSent": null,
+  "copiedAt": "2026-10-12T12:00:00.000Z",
+  "problem": null
+}

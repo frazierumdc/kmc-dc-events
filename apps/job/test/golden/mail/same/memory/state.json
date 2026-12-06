@@ -1,0 +1,19 @@
+{
+  "programs": {
+    "fp": {
+      "lastSent": "2026-10-12T08:07:00.000Z",
+      "lastSessions": null,
+      "reminders": []
+    },
+    "ttp": {
+      "lastSent": "2026-10-12T08:07:00.000Z",
+      "lastSessions": null,
+      "reminders": []
+    }
+  },
+  "scheduleChanges": null,
+  "changesDue": "2026-10-12T08:07:00.000Z",
+  "eventsSent": "2026-10-12T08:07:00.000Z",
+  "copiedAt": "2026-10-12T12:00:00.000Z",
+  "problem": null
+}
