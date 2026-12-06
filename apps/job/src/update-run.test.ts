@@ -13,7 +13,8 @@ const feed = (name: string) => savedFeed(path.join(GOLDEN, "inputs", name));
 const handOver = (text: string | null) => HandOver.parse(JSON.parse(text ?? "null"));
 const problem = (h: HandOver) => h.findings.problem;
 
-describe("a whole run", () => {
+// Each run publishes and draws the share pictures: seconds apiece, more under coverage on CI.
+describe("a whole run", { timeout: 30_000 }, () => {
   test("changed: published to Hosting, open apps told, handed over, send-email started", async () => {
     const run = await updateRun({
       feed: feed("feed.json"),
