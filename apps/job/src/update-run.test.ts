@@ -18,7 +18,8 @@ const problem = (h: HandOver) =>
     lastPublishedAt?: string | null;
   };
 
-describe("a whole run", () => {
+// Each run publishes and draws the share pictures: seconds apiece, more under coverage on CI.
+describe("a whole run", { timeout: 30_000 }, () => {
   test("changed: published to Hosting, open apps told, handed over, send-email started", async () => {
     const run = await updateRun({
       feed: feed("feed.json"),
