@@ -47,5 +47,5 @@ overrides:
   # through firebase-tools: its App Hosting deploy (unused here; its tar.create works on tar 8),
   # and node-gyp under re2. tar 8 broke node-gyp's download-and-unpack (extract() with no file
   # returns a promise, not a stream), so keep re2's build switched off (allowBuilds) while this
-  # override stands; re2 then falls back to its JavaScript, as it does today.
+  # override stands; superstatic then uses JavaScript's RegExp instead of re2, as it does today.
   "tar@<8.0.2": "^8.0.2"
